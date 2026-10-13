@@ -6,10 +6,15 @@
   // environment variables; unset env vars leave the provider unusable but
   // harmless.
 
-  // Plugin entry for this repository. Unneeded when the repo is cloned into
-  // the auto-discovered plugins directory; otherwise uncomment and point at
-  // the clone location.
-  // "plugins": ["./plugins/my-opencode-config"],
+  // MCP servers are configured below; the plugin must not overwrite their direct-tool mode.
+  "plugins": [
+    {
+      "package": "github:Swaggerzhan/my-opencode-config",
+      "options": {
+        "mcp": false
+      }
+    }
+  ],
 
   "model": "OpenAI/gpt-5.6-sol",
   "default_agent": "main",
@@ -125,6 +130,21 @@
           "settings": { "effort": "max" },
           "limit": { "context": 1000000, "output": 1048576 }
         }
+      }
+    }
+  },
+
+  "mcp": {
+    "servers": {
+      "dep_search": {
+        "type": "local",
+        "command": ["codebase-memory-mcp", "--tool-profile=analysis"],
+        "codemode": false
+      },
+      "tavily": {
+        "type": "remote",
+        "url": "https://mcp.tavily.com/mcp/?tavilyApiKey={env:TAVILY_API_KEY}",
+        "codemode": false
       }
     }
   },
