@@ -27,8 +27,8 @@ test("globalConfigDir follows XDG_CONFIG_HOME", async () => {
 test("loadMapping returns the bundled defaults without a user file", async () => {
   await withXdg(async () => {
     const mapping = await loadMapping()
-    assert.equal(mapping["main"], "Kimi/kimi-k3#max")
-    assert.equal(mapping["title"], "DeepSeek/deepseek-v4-flash#max")
+    assert.equal(mapping["main"], "M-Kimi/kimi-k3#max")
+    assert.equal(mapping["title"], "M-DeepSeek/deepseek-v4-flash#max")
   })
 })
 
@@ -38,7 +38,7 @@ test("loadMapping merges user overrides per agent", async () => {
     writeFileSync(path.join(globalConfigDir(), "my-opencode-config.jsonc"), '{ "agents": { "main": "OpenAI/gpt-5.6-sol" } }\n')
     const mapping = await loadMapping()
     assert.equal(mapping["main"], "OpenAI/gpt-5.6-sol")
-    assert.equal(mapping["coder"], "Kimi/kimi-k3")
+    assert.equal(mapping["coder"], "M-Kimi/kimi-k3")
   })
 })
 
@@ -51,7 +51,7 @@ test("loadMapping warns and keeps bundled defaults on malformed user JSONC", asy
     console.warn = (msg: unknown) => warnings.push(String(msg))
     try {
       const mapping = await loadMapping()
-      assert.equal(mapping["main"], "Kimi/kimi-k3#max")
+      assert.equal(mapping["main"], "M-Kimi/kimi-k3#max")
     } finally {
       console.warn = warn
     }

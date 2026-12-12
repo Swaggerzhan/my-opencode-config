@@ -1,22 +1,137 @@
 {
-  // Per-agent model assignment. Providers and models are defined in your own
-  // opencode.jsonc; this file only decides which model each agent uses.
+  // Example and bundled defaults. The plugin copies this file to
+  // ~/.config/opencode/my-opencode-config.jsonc only when it does not exist.
+  // Existing user files are never overwritten, including on plugin updates.
   //
-  // To override without touching this repository, copy this file to
-  // ~/.config/opencode/my-opencode-config.jsonc and edit there. Changes are
-  // picked up live (no restart).
+  // User entries override bundled defaults; edits are picked up live.
+  // A provider is registered only when its resolved settings.baseURL is nonempty.
+  // Environment variables must be set on the OpenCode server process.
+  // M- is just a default naming convention, not a restriction imposed by code.
+  // Providers in your own opencode.jsonc remain independent and usable.
+
+  "providers": {
+    "M-OpenAI": {
+      "name": "M-OpenAI",
+      // The Responses API preserves reasoning effort "max".
+      "package": "aisdk:@ai-sdk/openai",
+      "settings": {
+        "baseURL": "{env:MY_OPENCODE_OPENAI_ENDPOINT}",
+        "apiKey": "{env:MY_OPENCODE_OPENAI_KEY}"
+      },
+      "models": {
+        "gpt-6-sol": {
+          "name": "GPT 6 Sol",
+          "limit": { "context": 500000, "output": 128000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT 6.1 Sol",
+          "limit": { "context": 500000, "output": 128000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "gpt-6-astra": {
+          "name": "GPT 6 Astra",
+          "limit": { "context": 500000, "output": 128000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        }
+      }
+    },
+    "M-xAI": {
+      "name": "M-xAI",
+      "package": "aisdk:@ai-sdk/openai",
+      "settings": {
+        "baseURL": "{env:MY_OPENCODE_XAI_ENDPOINT}",
+        "apiKey": "{env:MY_OPENCODE_XAI_KEY}"
+      },
+      "models": {
+        "grok-4.5": {
+          "name": "Grok 4.5",
+          "limit": { "context": 1000000, "output": 128000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        }
+      }
+    },
+    "M-DeepSeek": {
+      "name": "M-DeepSeek",
+      "package": "aisdk:@ai-sdk/openai",
+      "settings": {
+        "baseURL": "{env:MY_OPENCODE_DEEPSEEK_ENDPOINT}",
+        "apiKey": "{env:MY_OPENCODE_DEEPSEEK_KEY}"
+      },
+      "models": {
+        "deepseek-v4-pro": {
+          "name": "DeepSeek V4 Pro",
+          "settings": { "reasoningEffort": "max" },
+          "limit": { "context": 1000000, "output": 384000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        },
+        "deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash",
+          "settings": { "reasoningEffort": "max" },
+          "limit": { "context": 1000000, "output": 384000 },
+          "variants": [
+            { "id": "medium", "settings": { "reasoningEffort": "medium" } },
+            { "id": "xhigh", "settings": { "reasoningEffort": "xhigh" } },
+            { "id": "max", "settings": { "reasoningEffort": "max" } }
+          ]
+        }
+      }
+    },
+    "M-Kimi": {
+      "name": "M-Kimi",
+      "package": "aisdk:@ai-sdk/anthropic",
+      "settings": {
+        "baseURL": "{env:MY_OPENCODE_KIMI_ENDPOINT}",
+        "apiKey": "{env:MY_OPENCODE_KIMI_KEY}"
+      },
+      "models": {
+        "kimi-k3": {
+          "name": "Kimi K3",
+          "settings": { "effort": "max" },
+          "limit": { "context": 1000000, "output": 1048576 },
+          "variants": [
+            { "id": "medium", "settings": { "effort": "medium" } },
+            { "id": "high", "settings": { "effort": "high" } },
+            { "id": "max", "settings": { "effort": "max" } }
+          ]
+        }
+      }
+    }
+  },
   //
-  // Format: "<agent-id>": "<provider>/<model>[#variant]"
+  // Agent references can use providers registered here, built-ins, or providers
+  // from your own opencode.jsonc. Format: "<provider>/<model>[#variant]".
+  // For example, "coder": "Kimi/kimi-k3" uses a separately configured Kimi.
   "agents": {
-    "main": "Kimi/kimi-k3#max",
-    "codeleader": "Kimi/kimi-k3#max",
-    "coder": "Kimi/kimi-k3",
-    "codebuilder": "Kimi/kimi-k3",
-    "general": "Kimi/kimi-k3",
-    "insight": "Kimi/kimi-k3",
-    "scout": "Kimi/kimi-k3",
+    "main": "M-Kimi/kimi-k3#max",
+    "codeleader": "M-Kimi/kimi-k3#max",
+    "coder": "M-Kimi/kimi-k3",
+    "codebuilder": "M-Kimi/kimi-k3",
+    "general": "M-Kimi/kimi-k3",
+    "insight": "M-Kimi/kimi-k3",
+    "scout": "M-Kimi/kimi-k3",
 
     // Hidden maintenance agents
-    "title": "DeepSeek/deepseek-v4-flash#max"
+    "title": "M-DeepSeek/deepseek-v4-flash#max"
   }
 }

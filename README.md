@@ -1,7 +1,7 @@
 # my-opencode-config
 
 个人 OpenCode 配置,以插件形式分发:agents、slash 命令、`sbash` 工具、
-MCP 服务器、权限底线、全局指令、agent 模型映射。
+MCP 服务器、权限底线、全局指令、provider 配置与 agent 模型映射。
 
 要求:OpenCode V2(`opencode --version` ≥ 2.0)。
 
@@ -43,40 +43,55 @@ npm install   # 必须执行:本地路径加载不会自动安装依赖
 
 重启 OpenCode 生效。此方式下改动本地文件后重载即可,无需重新安装。
 
-## 可选配置
+## 配置
 
-以下两份文件与插件相互独立,**均为可选**,按需取用。
+插件 setup 首先初始化全局配置目录:默认 `~/.config/opencode/`,设置
+`XDG_CONFIG_HOME` 时为 `$XDG_CONFIG_HOME/opencode/`。下文全局路径均遵循此规则。
 
-### opencode.jsonc(provider / 模型 / 权限)
+包内 [`cli.json`](cli.json) 和 [`my-opencode-config.jsonc`](my-opencode-config.jsonc)
+仅在目标文件不存在时复制。已有文件不修改、不合并,升级不覆盖,卸载保留;
+后续更新由用户手动编辑这两份文件。初始化仅在服务端本地创建文件,不会修改远程客户端配置。
 
-provider 和 model 定义不走插件,由用户自己的全局配置负责。仓库附带一份现成的
-[`opencode.jsonc`](opencode.jsonc):四个环境变量驱动的 provider、默认模型、
-默认 agent、全局权限规则和 compaction 预留。可直接作为全局配置,或按需把其中的
-段落合并进已有配置:
+### my-opencode-config.jsonc(provider / agent 模型)
 
-```bash
-curl -o ~/.config/opencode/opencode.jsonc \
-  https://raw.githubusercontent.com/Swaggerzhan/my-opencode-config/main/opencode.jsonc
-```
+插件读取包内默认与全局目录中的用户配置:`agents` 按 agent 合并,
+`providers` 对象递归合并,数组与标量由用户值覆盖。provider 配置及 agent
+模型映射保存后均热重载。
 
-该文件通过 `{env:...}` 读取下列变量,缺哪组哪个 provider 不可用:
+`providers` 支持 `package`、`name`、`settings`、`headers`、`body`、`models`,
+其中 `{env:...}` 会递归解析。解析后的 `settings.baseURL` 去除首尾空白后非空,
+插件才注册该 provider。默认 provider ID 和环境变量如下,代码不强制这些前缀:
 
 | 变量 | 用途 |
 |---|---|
-| `OPENCODE_OPENAI_ENDPOINT` / `OPENCODE_OPENAI_KEY` | OpenAI(gpt-5.6-sol/terra/luna),默认模型 |
-| `OPENCODE_DEEPSEEK_ENDPOINT` / `OPENCODE_DEEPSEEK_KEY` | DeepSeek(v4-pro/flash),兼 title 生成 |
-| `OPENCODE_KIMI_ENDPOINT` / `OPENCODE_KIMI_KEY` | Kimi(kimi-k3),各 agent 的默认模型 |
-| `OPENCODE_XAI_ENDPOINT` / `OPENCODE_XAI_KEY` | xAI(grok-4.5) |
-| `TAVILY_API_KEY` | tavily 远程 MCP(此项由插件自身读取,与上表文件无关) |
+| `MY_OPENCODE_OPENAI_ENDPOINT` / `MY_OPENCODE_OPENAI_KEY` | `M-OpenAI`(gpt-6-sol / gpt-6.1-sol / gpt-6-astra,500K 上下文) |
+| `MY_OPENCODE_DEEPSEEK_ENDPOINT` / `MY_OPENCODE_DEEPSEEK_KEY` | `M-DeepSeek`(deepseek-v4-pro/flash),兼 title 生成 |
+| `MY_OPENCODE_KIMI_ENDPOINT` / `MY_OPENCODE_KIMI_KEY` | `M-Kimi`(kimi-k3),各 agent 的默认模型 |
+| `MY_OPENCODE_XAI_ENDPOINT` / `MY_OPENCODE_XAI_KEY` | `M-xAI`(grok-4.5) |
+| `TAVILY_API_KEY` | tavily 远程 MCP(由插件自身读取,不属于 provider 配置) |
+
+环境变量必须设置在 OpenCode 服务进程中;仅在终端修改变量不会更新已运行的服务,
+需重启服务并确保新进程继承这些变量。
 
 `dep_search` MCP 额外要求 `codebase-memory-mcp` 在 PATH 上,安装与索引方法见
 [docs/codebase-memory-mcp.md](docs/codebase-memory-mcp.md)。
 
+### opencode.jsonc(可选的全局配置模板)
+
+仓库附带的 [`opencode.jsonc`](opencode.jsonc) 保留插件、MCP、权限等配置,
+不再含 provider 或根级 `model`。插件不会自动创建或加载此模板;
+仍需用户手动复制或把所需段落合并进已有配置:
+
+```bash
+curl -o "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.jsonc" \
+  https://raw.githubusercontent.com/Swaggerzhan/my-opencode-config/main/opencode.jsonc
+```
+
 ### cli.json(TUI 键位)
 
-`cli.json` 是终端客户端私有配置,插件无法注入。需要本仓库的 TUI 键位与
-subagent-magazine 插件时,把 [`cli.json`](cli.json) 的内容手动合并进
-`~/.config/opencode/cli.json`。
+`cli.json` 是 V2 终端客户端配置文件,不是 `cli.jsonc`。插件仅在服务端本地
+全局目录缺少该文件时复制模板,包含本仓库的 TUI 键位与 subagent-magazine 插件。
+已有文件需自行编辑或合并;远程客户端仍需在自己的全局目录配置 `cli.json`。
 
 ## 更新
 
@@ -106,13 +121,15 @@ opencode service restart
 
 ## agent 模型映射
 
-每个 agent 用哪个模型,由插件读取
-[`my-opencode-config.jsonc`](my-opencode-config.jsonc) 决定,格式为
+每个 agent 用哪个模型,由
+[`my-opencode-config.jsonc`](my-opencode-config.jsonc) 的 `agents` 决定,格式为
 `"<agent-id>": "<provider>/<model>[#variant]"`。
 
-不改插件的覆盖方法:把该文件拷到 `~/.config/opencode/my-opencode-config.jsonc`
-再编辑;用户文件里的条目按 agent 覆盖内置默认,未提到的 agent 沿用仓库默认。
-文件有 watcher,保存即生效。
+直接编辑自动创建的 `~/.config/opencode/my-opencode-config.jsonc` 即可覆盖默认。
+映射可引用此文件、`opencode.jsonc` 或 OpenCode 内置的模型。
+默认 main / codeleader 使用 `M-Kimi/kimi-k3#max`,其余 agent 使用
+`M-Kimi/kimi-k3`,title 使用 `M-DeepSeek/deepseek-v4-flash#max`;
+包内 Kimi 模型模板已提供 `max` variant。
 
 ## 内容清单
 
