@@ -68,11 +68,12 @@ function mergeRecords(base: Record<string, unknown>, overrides: Record<string, u
   )
 }
 
-export async function loadConfig(): Promise<PluginConfig> {
+export async function loadConfig(reloading = false): Promise<PluginConfig> {
   let config: PluginConfig = { agents: {}, providers: {} }
   try {
     config = await readConfig(bundledFile)
   } catch (err) {
+    if (reloading) throw err
     console.warn(`[my-opencode-config] failed to read bundled configuration: ${err}`)
   }
   const userFile = userConfigFile()
@@ -84,6 +85,7 @@ export async function loadConfig(): Promise<PluginConfig> {
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      if (reloading) throw err
       console.warn(`[my-opencode-config] failed to parse ${userFile}, using bundled defaults: ${err}`)
     }
   }
@@ -92,12 +94,14 @@ export async function loadConfig(): Promise<PluginConfig> {
 
 export function watchConfig(onChange: (config: PluginConfig) => Promise<void>): { close(): void } | undefined {
   let timer: NodeJS.Timeout | undefined
+  let closed = false
   const refresh = () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
       void (async () => {
         try {
-          await onChange(await loadConfig())
+          const next = await loadConfig(true)
+          if (!closed) await onChange(next)
         } catch (err) {
           console.warn(`[my-opencode-config] failed to reload configuration: ${err}`)
         }
@@ -117,6 +121,7 @@ export function watchConfig(onChange: (config: PluginConfig) => Promise<void>): 
   if (watchers.length === 0) return undefined
   return {
     close: () => {
+      closed = true
       clearTimeout(timer)
       for (const watcher of watchers) watcher.close()
     },

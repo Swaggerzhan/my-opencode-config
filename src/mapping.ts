@@ -5,22 +5,18 @@
 // in the user file keep the bundled default. watchMapping fires on changes to
 // either file (debounced).
 
+import { Model } from "@opencode/plugin"
 import { loadConfig, userConfigFile, watchConfig } from "./config"
 
 export function userMappingFile(): string {
   return userConfigFile()
 }
 
-export function parseModelRef(ref: string): { providerID: string; id: string; variant?: string } | null {
-  const hash = ref.indexOf("#")
-  const core = hash === -1 ? ref : ref.slice(0, hash)
-  const variant = hash === -1 ? undefined : ref.slice(hash + 1)
-  const slash = core.indexOf("/")
-  if (slash <= 0 || slash === core.length - 1) return null
-  return {
-    providerID: core.slice(0, slash),
-    id: core.slice(slash + 1),
-    ...(variant ? { variant } : {}),
+export function parseModelRef(ref: string): Model.Ref | null {
+  try {
+    return Model.Ref.parse(ref)
+  } catch {
+    return null
   }
 }
 
