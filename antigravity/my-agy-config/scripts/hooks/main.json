@@ -1,0 +1,17 @@
+{
+  "my-agy-config-main-policy": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../policy.mjs main",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

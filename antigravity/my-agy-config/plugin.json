@@ -1,0 +1,6 @@
+{
+  "name": "my-agy-config",
+  "displayName": "My AGY Config",
+  "version": "0.1.0",
+  "description": "Personal Antigravity custom agents (main, codeleader, coder, codebuilder, insight, scout, general) with per-agent tool, shell, path, and subagent policy hooks."
+}

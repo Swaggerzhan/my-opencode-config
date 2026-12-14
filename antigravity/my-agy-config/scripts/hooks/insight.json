@@ -1,0 +1,17 @@
+{
+  "my-agy-config-insight-policy": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../policy.mjs insight",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

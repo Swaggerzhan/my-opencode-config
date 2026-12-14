@@ -42,16 +42,34 @@ Layout:
 - `cli.json` — bundled TUI configuration, copied into `globalConfigDir` only
   when absent; existing files and remote clients require manual edits. V2 uses
   `cli.json`, not `cli.jsonc`.
+- `antigravity/my-agy-config/` — companion Antigravity plugin mirroring the
+  agents and per-agent permission boundaries (`plugin.json`, `README.md`,
+  `agents/*.md`, `scripts/policy.mjs`, `scripts/hooks/*.json`). No `model`
+  fields (models are chosen per session in Antigravity) and no bundled `skills/`
+  (Antigravity reads `~/.agents/skills/` directly). The OpenCode plugin entry
+  ignores this directory.
 - `test/` — unit tests (`npm test`, tsx + node:test; dev-only, not part of
-  the plugin runtime)
+  the plugin runtime), including Antigravity policy and OpenCode↔Antigravity
+  agent-sync tests
 - `docs/` — reference material
+
+**Agent synchronization rule**: Whenever you add, remove, rename, or modify any
+OpenCode agent in `agents/*.md` (description, `mode`, `permissions`, subagent
+delegation rules, or system prompt) or update the `sbash` command whitelist in
+`src/tools.ts`, update the corresponding files in
+`antigravity/my-agy-config/agents/*.md`, `antigravity/my-agy-config/scripts/policy.mjs`,
+and `antigravity/my-agy-config/scripts/hooks/*.json` in the same change so
+OpenCode and Antigravity definitions stay in sync. Do not add `model` fields to
+Antigravity agents.
 
 Development: `npm install` once (runtime deps are installed by OpenCode for
 managed installs, but local path loading does not install them), then
-`npx tsc --noEmit` to typecheck and `npm test`. Do not name a script
-`build`/`prepare`/`prepack`/`install`: pacote runs git-dep preparation when
-any of those exist, and OpenCode's bundled npm-cli fails that step
-("git dep preparation failed").
+`npx tsc --noEmit` to typecheck and `npm test`. When modifying
+`antigravity/my-agy-config/`, also run
+`agy plugin validate --strict antigravity/my-agy-config` if `agy` is installed.
+Do not name a script `build`/`prepare`/`prepack`/`install`: pacote runs git-dep
+preparation when any of those exist, and OpenCode's bundled npm-cli fails that
+step ("git dep preparation failed").
 
 Local verification without touching the real environment:
 

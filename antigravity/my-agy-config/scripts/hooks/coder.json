@@ -1,0 +1,17 @@
+{
+  "my-agy-config-coder-policy": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../policy.mjs coder",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
