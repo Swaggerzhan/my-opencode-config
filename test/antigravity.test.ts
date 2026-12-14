@@ -309,3 +309,67 @@ test("policy hook fails closed on unknown profile or malformed stdin", () => {
   assert.equal(runPolicy("nonexistent", cmdPayload("ls")).decision, "deny")
   assert.equal(runPolicy("coder", "{not valid json").decision, "deny")
 })
+
+test("antigravity/keybindings.json is valid strict JSON using recognized agy CLI actions", () => {
+  const kbPath = path.join(REPO_ROOT, "antigravity", "keybindings.json")
+  const parsed = JSON.parse(readFileSync(kbPath, "utf8")) as Record<string, unknown>
+  assert.equal(typeof parsed, "object")
+  assert.ok(parsed !== null && !Array.isArray(parsed))
+
+  const knownActions = new Set([
+    "cli.clear_screen",
+    "cli.cycle_mode",
+    "cli.enter",
+    "cli.escape",
+    "cli.exit",
+    "cli.suspend",
+    "confirm.no",
+    "confirm.yes",
+    "edit.open_editor",
+    "edit.paste",
+    "edit.redo",
+    "edit.undo",
+    "edit.yank",
+    "item.delete",
+    "item.rename",
+    "live.mute",
+    "live.stop",
+    "live.toggle",
+    "navigation.down",
+    "navigation.go_to_bottom",
+    "navigation.go_to_top",
+    "navigation.half_page_down",
+    "navigation.half_page_up",
+    "navigation.left",
+    "navigation.page_down",
+    "navigation.page_up",
+    "navigation.right",
+    "navigation.tab",
+    "navigation.up",
+    "prompt.insert_newline",
+    "prompt.submit_alternate",
+    "subagent.approve_fast",
+    "subagent.jump_to_waiting",
+    "swarm.board",
+    "swarm.dismiss",
+    "view.review_artifact",
+    "view.toggle_trajectory",
+    "vim.insert.insert_newline",
+    "vim.insert.submit",
+    "vim.normal.submit",
+    "voice.start_dictation",
+  ])
+  const protectedActions = new Set(["cli.exit", "cli.escape", "cli.enter"])
+
+  for (const [action, keys] of Object.entries(parsed)) {
+    assert.ok(knownActions.has(action), `unknown agy keybinding action: ${action}`)
+    assert.ok(Array.isArray(keys), `${action} must map to a string array`)
+    for (const k of keys) {
+      assert.equal(typeof k, "string")
+      assert.ok(k.length > 0 && !/\s/.test(k), `invalid key sequence '${k}' for ${action}`)
+    }
+    if (protectedActions.has(action)) {
+      assert.ok(keys.length > 0, `protected action ${action} must keep at least one binding`)
+    }
+  }
+})

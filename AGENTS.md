@@ -42,12 +42,18 @@ Layout:
 - `cli.json` — bundled TUI configuration, copied into `globalConfigDir` only
   when absent; existing files and remote clients require manual edits. V2 uses
   `cli.json`, not `cli.jsonc`.
-- `antigravity/my-agy-config/` — companion Antigravity plugin mirroring the
-  agents and per-agent permission boundaries (`plugin.json`, `README.md`,
-  `agents/*.md`, `scripts/policy.mjs`, `scripts/hooks/*.json`). No `model`
-  fields (models are chosen per session in Antigravity) and no bundled `skills/`
-  (Antigravity reads `~/.agents/skills/` directly). The OpenCode plugin entry
-  ignores this directory.
+- `antigravity/` — companion Antigravity setup:
+  - `antigravity/README.md` — installation and usage guide (plugin + CLI
+    keybindings).
+  - `antigravity/keybindings.json` — optional `agy` CLI TUI keybindings template
+    mirroring `cli.json` where supported; users copy it manually to
+    `~/.gemini/antigravity-cli/keybindings.json`.
+  - `antigravity/my-agy-config/` — Antigravity plugin mirroring the agents and
+    per-agent permission boundaries (`plugin.json`, `README.md`, `agents/*.md`,
+    `scripts/policy.mjs`, `scripts/hooks/*.json`). No `model` fields (models are
+    chosen per session in Antigravity) and no bundled `skills/` (Antigravity
+    reads `~/.agents/skills/` directly). The OpenCode plugin entry ignores this
+    directory.
 - `test/` — unit tests (`npm test`, tsx + node:test; dev-only, not part of
   the plugin runtime), including Antigravity policy and OpenCode↔Antigravity
   agent-sync tests
