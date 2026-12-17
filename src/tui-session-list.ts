@@ -34,6 +34,7 @@ export type DialogSelectOptionsWithActions<Value> = DialogSelectOptions<Value> &
 }
 
 export const SESSION_LIST_LIMIT = 200
+export const DELETE_CONFIRM_HINT = "Press ctrl+d again to confirm"
 
 export type SessionListQuery = {
   readonly limit: number
@@ -105,13 +106,17 @@ export function buildSessionOptions(
     readonly data: Pick<Context["data"], "session">
     readonly formatPath: (value: string) => string
     readonly todayString?: string
+    readonly pendingDeleteID?: string | null
   },
 ): DialogSelectOption<string>[] {
   const today = opts.todayString ?? new Date().toDateString()
   return sessions.map((session) => {
+    const isDeleting = opts.pendingDeleteID === session.id
     const status = sessionStatusBadge(session.id, opts.data)
     const dirTag = opts.allProjects ? opts.formatPath(session.location.directory) : undefined
-    const footer = [status, dirTag].filter(Boolean).join(" · ") || undefined
+    const footer = isDeleting
+      ? DELETE_CONFIRM_HINT
+      : [status, dirTag].filter(Boolean).join(" · ") || undefined
     return {
       title: sessionDisplayTitle(session),
       value: session.id,
@@ -130,8 +135,22 @@ export function setupDirectorySessionList(ctx: Context): void {
   const [prefs, updatePrefs] = ctx.storage.store("session-list", {
     initial: { allProjects: false },
   })
+  const [pickerState, updatePickerState] = ctx.storage.memory<{
+    sessions: SessionInfo[]
+    pendingDeleteID: string | null
+  }>("session-list-state", {
+    initial: { sessions: [], pendingDeleteID: null },
+  })
 
   let generation = 0
+  const deleting = new Set<string>()
+
+  function clearPendingDelete(): void {
+    if (pickerState.pendingDeleteID === null) return
+    updatePickerState((draft) => {
+      draft.pendingDeleteID = null
+    })
+  }
 
   async function loadSessions(currentDirectory: string, allProjects: boolean): Promise<SessionInfo[]> {
     try {
@@ -169,32 +188,25 @@ export function setupDirectorySessionList(ctx: Context): void {
     }
   }
 
-  async function deleteSession(
-    sessionID: string,
-    title: string,
-    currentDirectory: string,
-    allProjects: boolean,
-  ): Promise<void> {
-    const confirmed = await ctx.ui.dialog.confirm({
-      title: "Delete session",
-      message: `Delete "${title}"?`,
-      label: { confirm: "Delete", cancel: "Cancel" },
-    })
-    if (confirmed === false) {
-      void openPicker(allProjects, currentDirectory)
-      return
-    }
-    if (confirmed !== true) return
+  async function deleteSession(sessionID: string): Promise<void> {
+    if (deleting.has(sessionID)) return
+    deleting.add(sessionID)
+    clearPendingDelete()
     try {
       await ctx.client.session.remove({ sessionID })
+      updatePickerState((draft) => {
+        draft.sessions = draft.sessions.filter((session) => session.id !== sessionID)
+        if (draft.pendingDeleteID === sessionID) draft.pendingDeleteID = null
+      })
     } catch (error) {
       ctx.ui.toast.show({
         variant: "error",
         message: `Failed to delete session: ${errorMessage(error)}`,
         duration: 5000,
       })
+    } finally {
+      deleting.delete(sessionID)
     }
-    void openPicker(allProjects, currentDirectory)
   }
 
   async function openPicker(allProjectsOverride?: boolean, directoryOverride?: string): Promise<void> {
@@ -204,24 +216,23 @@ export function setupDirectorySessionList(ctx: Context): void {
     const sessions = await loadSessions(currentDirectory, allProjects)
     if (attempt !== generation) return
 
-    const sessionByID = new Map(sessions.map((session) => [session.id, session]))
+    updatePickerState((draft) => {
+      draft.sessions = sessions
+      draft.pendingDeleteID = null
+    })
+
     const route = ctx.ui.router.current()
     const currentSessionID = route.type === "session" ? route.sessionID : undefined
     const formattedDir = ctx.ui.format.path(currentDirectory)
     const shortDir = path.basename(currentDirectory) || formattedDir
-
-    const options = buildSessionOptions(sessions, {
-      allProjects,
-      data: ctx.data,
-      formatPath: ctx.ui.format.path,
-    })
 
     const actions: DialogSelectAction<string>[] = [
       {
         bind: "ctrl+r",
         title: "rename",
         onTrigger: (sessionID) => {
-          const session = sessionByID.get(sessionID)
+          clearPendingDelete()
+          const session = (pickerState.sessions as readonly SessionInfo[]).find((item) => item.id === sessionID)
           const title = session ? sessionDisplayTitle(session) : sessionID
           void renameSession(sessionID, title)
         },
@@ -230,9 +241,14 @@ export function setupDirectorySessionList(ctx: Context): void {
         bind: "ctrl+d",
         title: "delete",
         onTrigger: (sessionID) => {
-          const session = sessionByID.get(sessionID)
-          const title = session ? sessionDisplayTitle(session) : sessionID
-          void deleteSession(sessionID, title, currentDirectory, allProjects)
+          if (deleting.has(sessionID)) return
+          if (pickerState.pendingDeleteID === sessionID) {
+            void deleteSession(sessionID)
+            return
+          }
+          updatePickerState((draft) => {
+            draft.pendingDeleteID = sessionID
+          })
         },
       },
       {
@@ -253,7 +269,14 @@ export function setupDirectorySessionList(ctx: Context): void {
     const selectOptions: DialogSelectOptionsWithActions<string> = {
       title: allProjects ? "Sessions" : `Sessions for ${formattedDir}`,
       placeholder: allProjects ? "Search sessions" : `Search sessions in ${shortDir}`,
-      options,
+      get options() {
+        return buildSessionOptions(pickerState.sessions, {
+          allProjects,
+          data: ctx.data,
+          formatPath: ctx.ui.format.path,
+          pendingDeleteID: pickerState.pendingDeleteID,
+        })
+      },
       current: currentSessionID,
       actions,
     }
@@ -261,6 +284,7 @@ export function setupDirectorySessionList(ctx: Context): void {
     ctx.ui.dialog.set({ size: "large" })
 
     const selected = await pending
+    if (attempt === generation) clearPendingDelete()
     if (selected) {
       ctx.ui.router.navigate({ type: "session", sessionID: selected })
     }

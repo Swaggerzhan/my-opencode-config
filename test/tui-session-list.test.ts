@@ -6,6 +6,7 @@ import tuiPlugin from "../tui"
 import {
   buildSessionListQuery,
   buildSessionOptions,
+  DELETE_CONFIRM_HINT,
   type DialogSelectOptionsWithActions,
   filterVisibleSessions,
   resolveCurrentDirectory,
@@ -39,12 +40,15 @@ function createHarness(opts?: {
   serverSessions?: SessionInfo[]
   localSessions?: SessionInfo[]
   listError?: Error
+  removeError?: Error
+  removeGate?: () => Promise<void>
   options?: Record<string, unknown>
 }) {
   const defaultDir = opts?.defaultDir ?? "/work/repo-a"
   const serverSessions = [...(opts?.serverSessions ?? [])]
   const localSessions = [...(opts?.localSessions ?? serverSessions)]
   const storageState = { allProjects: false }
+  const memoryStores = new Map<string, Record<string, unknown>>()
   const layers: Array<() => KeymapLayer> = []
   const listCalls: Array<Record<string, unknown>> = []
   const selectCalls: Array<DialogSelectOptionsWithActions<string>> = []
@@ -54,8 +58,8 @@ function createHarness(opts?: {
   const toasts: Array<{ variant?: string; message: string }> = []
   const updates: Array<{ sessionID: string; title?: string }> = []
   const removals: Array<string> = []
+  let confirmCalls = 0
   let promptResult: string | undefined
-  let confirmResult: boolean | undefined
 
   const ctx = {
     options: opts?.options ?? {},
@@ -67,6 +71,19 @@ function createHarness(opts?: {
           storageState as unknown as T,
           async (mutate: (draft: T) => void) => {
             mutate(storageState as unknown as T)
+          },
+        ] as const
+      },
+      memory: <T extends object>(key: string, init: { initial: T }) => {
+        let state = memoryStores.get(key)
+        if (!state) {
+          state = { ...init.initial } as Record<string, unknown>
+          memoryStores.set(key, state)
+        }
+        return [
+          state as unknown as T,
+          (mutate: (draft: T) => void) => {
+            mutate(state as unknown as T)
           },
         ] as const
       },
@@ -91,6 +108,8 @@ function createHarness(opts?: {
         },
         remove: async (input: { sessionID: string }) => {
           removals.push(input.sessionID)
+          if (opts?.removeGate) await opts.removeGate()
+          if (opts?.removeError) throw opts.removeError
           const idx = serverSessions.findIndex((s) => s.id === input.sessionID)
           if (idx >= 0) serverSessions.splice(idx, 1)
         },
@@ -139,7 +158,10 @@ function createHarness(opts?: {
             selectResolvers.push(resolve as unknown as (value: string | undefined) => void)
           }),
         prompt: async () => promptResult,
-        confirm: async () => confirmResult,
+        confirm: async () => {
+          confirmCalls++
+          return false
+        },
       },
     },
   }
@@ -156,11 +178,9 @@ function createHarness(opts?: {
     updates,
     removals,
     storageState,
+    getConfirmCalls: () => confirmCalls,
     setPromptResult: (value: string | undefined) => {
       promptResult = value
-    },
-    setConfirmResult: (value: boolean | undefined) => {
-      confirmResult = value
     },
   }
 }
@@ -328,9 +348,10 @@ test("session.list queries strictly by directory and ctrl+a toggles to all proje
   assert.deepEqual(h.navigated, [{ type: "session", sessionID: "ses_a" }])
 })
 
-test("ctrl+r renames and ctrl+d deletes after confirmation", async () => {
+test("ctrl+r renames and ctrl+d deletes in-place on second press without confirm dialog", async () => {
   const sA = makeSession({ id: "ses_a", directory: "/work/repo-a", title: "Old Title" })
-  const h = createHarness({ defaultDir: "/work/repo-a", serverSessions: [sA] })
+  const sB = makeSession({ id: "ses_b", directory: "/work/repo-a", title: "Second Session" })
+  const h = createHarness({ defaultDir: "/work/repo-a", serverSessions: [sA, sB] })
   setupDirectorySessionList(h.ctx as never)
   const cmd = h.layers[0]().commands![0]
 
@@ -346,20 +367,84 @@ test("ctrl+r renames and ctrl+d deletes after confirmation", async () => {
   await flush()
   assert.deepEqual(h.updates, [{ sessionID: "ses_a", title: "New Title" }])
 
-  // Reopen and delete
+  // Reopen picker and test double-press ctrl+d
   void cmd.run()
   await flush()
-  h.setConfirmResult(true)
-  const del = h.selectCalls[1].actions?.find((a) => a.bind === "ctrl+d")
+  const picker = h.selectCalls[1]
+  const del = picker.actions?.find((a) => a.bind === "ctrl+d")
   assert.ok(del && del.selection !== "none")
-  h.selectResolvers[1](undefined)
+
+  // 1st ctrl+d on ses_a arms confirmation inline without deleting or opening confirm dialog
   del.onTrigger("ses_a")
+  assert.deepEqual(h.removals, [])
+  assert.equal(h.getConfirmCalls(), 0)
+  assert.equal(h.selectCalls.length, 2)
+  assert.equal(picker.options.find((o) => o.value === "ses_a")?.footer, DELETE_CONFIRM_HINT)
+  assert.equal(picker.options.find((o) => o.value === "ses_b")?.footer, undefined)
+
+  // ctrl+d on a different session switches armed target without deleting either
+  del.onTrigger("ses_b")
+  assert.deepEqual(h.removals, [])
+  assert.equal(picker.options.find((o) => o.value === "ses_a")?.footer, undefined)
+  assert.equal(picker.options.find((o) => o.value === "ses_b")?.footer, DELETE_CONFIRM_HINT)
+
+  // 2nd ctrl+d on ses_b deletes in-place and keeps picker open with remaining sessions
+  del.onTrigger("ses_b")
   await flush()
+  assert.deepEqual(h.removals, ["ses_b"])
+  assert.equal(h.getConfirmCalls(), 0)
+  assert.equal(h.selectCalls.length, 2)
+  assert.deepEqual(
+    picker.options.map((o) => o.value),
+    ["ses_a"],
+  )
+  assert.equal(picker.options[0].footer, undefined)
+
+  // Closing the picker clears any armed confirmation state
+  del.onTrigger("ses_a")
+  assert.equal(picker.options[0].footer, DELETE_CONFIRM_HINT)
+  h.selectResolvers[1](undefined)
+  await flush()
+  assert.equal(picker.options[0].footer, undefined)
+})
+
+test("ctrl+d ignores duplicate presses while delete is in flight and keeps session on error", async () => {
+  let releaseRemove!: () => void
+  const removeDone = new Promise<void>((resolve) => {
+    releaseRemove = resolve
+  })
+  const sA = makeSession({ id: "ses_a", directory: "/work/repo-a", title: "Session A" })
+  const h = createHarness({
+    defaultDir: "/work/repo-a",
+    serverSessions: [sA],
+    removeGate: () => removeDone,
+    removeError: new Error("permission denied"),
+  })
+  setupDirectorySessionList(h.ctx as never)
+  const cmd = h.layers[0]().commands![0]
+
+  void cmd.run()
+  await flush()
+  const picker = h.selectCalls[0]
+  const del = picker.actions?.find((a) => a.bind === "ctrl+d")
+  assert.ok(del && del.selection !== "none")
+
+  // Arm, confirm, then press a 3rd time while remove() is still pending
+  del.onTrigger("ses_a")
+  del.onTrigger("ses_a")
+  del.onTrigger("ses_a")
   assert.deepEqual(h.removals, ["ses_a"])
-  // Picker refreshed with empty list after deletion
-  assert.equal(h.selectCalls.length, 3)
-  assert.deepEqual(h.selectCalls[2].options, [])
-  h.selectResolvers[2](undefined)
+  assert.equal(picker.options[0].footer, undefined)
+
+  releaseRemove()
+  await flush()
+  assert.equal(h.toasts.length, 1)
+  assert.equal(h.toasts[0].variant, "error")
+  assert.deepEqual(
+    picker.options.map((o) => o.value),
+    ["ses_a"],
+  )
+  h.selectResolvers[0](undefined)
 })
 
 test("falls back to directory-filtered local sessions when server request fails", async () => {
