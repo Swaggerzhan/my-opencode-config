@@ -176,7 +176,7 @@ opencode service restart
         "instructions": true, // AGENTS_.md 注入
         "commands": true,     // /dig /fixme
         "tools": true,        // sbash + shell 剔除
-        "mcp": { "depSearch": true, "tavily": true }
+        "mcp": { "tavily": true }
       }
     }
   ]
