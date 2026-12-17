@@ -182,12 +182,3 @@ opencode service restart
   ]
 }
 ```
-
-## Antigravity 配套配置
-
-[`antigravity/`](antigravity/README.md) 提供与本仓库配套的 Antigravity 插件
-（[`antigravity/my-agy-config/`](antigravity/my-agy-config/)，包含 7 个主/子
-agent 与逐 agent `PreToolUse` 权限控制，不含模型映射与 skills）以及 `agy` CLI
-快捷键模板（[`antigravity/keybindings.json`](antigravity/keybindings.json)），
-不影响 OpenCode 插件加载。安装与使用方式见
-[`antigravity/README.md`](antigravity/README.md)。
