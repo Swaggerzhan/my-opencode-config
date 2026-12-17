@@ -1,7 +1,7 @@
 {
   "name": "my-opencode-config",
   "version": "0.1.0",
-  "description": "Personal OpenCode V2 configuration as a plugin: agents, commands, tools, MCP servers, permissions, instructions.",
+  "description": "Personal OpenCode V2 configuration as a plugin: agents, tools, MCP servers, permissions, instructions.",
   "type": "module",
   "scripts": {
     "test": "tsx --test test/*.test.ts"

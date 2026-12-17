@@ -149,7 +149,7 @@ test("plugin setup initializes files before provider registration and cleanup pr
   await withXdg(async () => {
     let registered = false
     const cleanup = await plugin.setup({
-      options: { agents: false, instructions: false, commands: false, tools: false, mcp: false },
+      options: { agents: false, instructions: false, tools: false, mcp: false },
       provider: {
         transform: async () => {
           await fs.access(userConfigFile())

@@ -9,8 +9,9 @@ files are never modified or merged on disk; upgrades do not overwrite them,
 uninstall retains them, and users update them manually. The directory defaults
 to `~/.config/opencode/` and honors `$XDG_CONFIG_HOME/opencode/`. Initialization
 only writes to the server's local environment, not remote client configuration.
-`src/agents.ts` also generates `agents/*.md` into the global `agents/` directory
-(with the model mapping injected) because the plugin API cannot register agents.
+`src/agents.ts` registers bundled `agents/*.md` in memory through
+`ctx.agent.transform` (injecting models from the mapping and pruning built-in
+`build`/`plan`/`explore` when `main` is active).
 
 Layout:
 
@@ -23,7 +24,7 @@ Layout:
   `ctrl+a` all-projects toggle behavior intact.
 - `agents/` — agent definitions (V2 frontmatter: `permissions` list; no
   `name` field, the filename is the ID; no `model` field, models are injected
-  from the mapping during materialization)
+  from the mapping at registration time)
 - `my-opencode-config.jsonc` — bundled provider definitions and agent→model
   mapping; the global copy supplies user overrides. `src/config.ts` merges
   agents per agent and provider objects recursively; arrays and scalars replace

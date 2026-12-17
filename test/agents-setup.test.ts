@@ -56,7 +56,7 @@ function runtime(configure: Transform = () => {}) {
     for (const transform of transforms) transform(editor)
   }
   const ctx = {
-    options: { instructions: false, commands: false, tools: false, mcp: false },
+    options: { instructions: false, tools: false, mcp: false },
     location: { directory: "/example" },
     provider: { transform: async () => {} },
     event: {
@@ -219,10 +219,10 @@ test("a later setup failure releases the agent registrations", async () => {
     const { ctx, agents, replay } = runtime()
     const broken = {
       ...ctx,
-      options: { ...ctx.options, commands: true },
-      command: { transform: async () => { throw new Error("command registration failed") } },
+      options: { ...ctx.options, mcp: true },
+      mcp: { transform: async () => { throw new Error("mcp registration failed") } },
     }
-    await assert.rejects(async () => plugin.setup(broken as never), /command registration failed/)
+    await assert.rejects(async () => plugin.setup(broken as never), /mcp registration failed/)
     replay()
     assert.ok(!agents.has("main") && agents.has("build"))
   })
