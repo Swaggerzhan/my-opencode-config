@@ -16,6 +16,11 @@ Layout:
 
 - `index.ts`, `src/` — plugin code (Promise API, `@opencode/plugin`);
   `src/paths.ts` holds the shared filesystem locations.
+- `tui.ts`, `src/tui-session-list.ts` — TUI plugin entry (`./tui` export,
+  `@opencode/plugin/tui`, auto-loaded by OpenCode TUI whenever the server
+  plugin is active). Replaces `session.list` so "current directory" mode
+  queries `{ directory }` strictly instead of `{ project, subpath }`, keeping
+  `ctrl+a` all-projects toggle behavior intact.
 - `agents/` — agent definitions (V2 frontmatter: `permissions` list; no
   `name` field, the filename is the ID; no `model` field, models are injected
   from the mapping during materialization)

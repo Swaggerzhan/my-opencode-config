@@ -153,6 +153,15 @@ opencode service restart
 - **sbash**:白名单命令工具(git / openspec / ls / rm / rmdir,execFile 直接执行,
   不经过 shell)。codeleader / coder / insight 的命令执行只走 sbash。
 
+### TUI 插件(`./tui`)
+
+- **按目录过滤的会话列表(`session.list`)**:通过包内 `./tui` 入口自动加载(无需在
+  `cli.json` 单独配置),接管 `/sessions`、`/resume`、`/continue` 及对应快捷键。
+  保留 `ctrl+a` 切换「当前目录 / 全部项目」、`ctrl+r` 重命名、`ctrl+d` 删除等交互,
+  但在「当前目录」模式下严格按精确目录(`directory`)过滤,避免同一 Git 仓库的多个
+  并行克隆串会话。如需关闭,可在 `cli.json` 的 `plugins` 中为本包配置
+  `options: { "sessionList": false }`。
+
 ## 插件选项
 
 把全局配置 `plugins` 里的字符串条目改成对象形式即可逐项关闭:

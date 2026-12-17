@@ -7,7 +7,8 @@
     "test": "tsx --test test/*.test.ts"
   },
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./tui": "./tui.ts"
   },
   "dependencies": {
     "@opencode/plugin": ">=2.0.0",

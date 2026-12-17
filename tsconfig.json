@@ -8,5 +8,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["index.ts", "src", "test"]
+  "include": ["index.ts", "tui.ts", "src", "test"]
 }
