@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
+import { promises as fs } from "node:fs"
+import path from "node:path"
 import test from "node:test"
+import { parse, type ParseError } from "jsonc-parser"
 import { parseAgent } from "../src/agents"
+import { LUMEN_TOOLS } from "../src/lumen-review"
+import { packageRoot } from "../src/paths"
 
 const SOURCE = `---
 description: "Example: test"
@@ -38,4 +43,54 @@ test("parseAgent rejects broken templates instead of registering unrestricted de
   assert.throws(() => parseAgent("main", SOURCE.replace("mode: all", "mode: unknown")))
   assert.throws(() => parseAgent("main", SOURCE.replace("effect: deny", "effect: typo")))
   assert.throws(() => parseAgent("main", SOURCE.split("First paragraph")[0]))
+})
+
+function effectiveEffect(
+  rules: ReadonlyArray<{ action: string; resource: string; effect: string }>,
+  action: string,
+): string | undefined {
+  let matched: string | undefined
+  for (const rule of rules) {
+    if (rule.resource !== "*") continue
+    if (rule.action === "*" || rule.action === action) {
+      matched = rule.effect
+    }
+  }
+  return matched
+}
+
+test("only review agent allows lumen_* tools; global floor and all other agents deny them", async () => {
+  const errors: ParseError[] = []
+  const opencode = parse(await fs.readFile(path.join(packageRoot, "opencode.jsonc"), "utf8"), errors)
+  assert.deepEqual(errors, [])
+  const globalRules = opencode.permissions as Array<{ action: string; resource: string; effect: string }>
+
+  for (const tool of LUMEN_TOOLS) {
+    assert.equal(effectiveEffect(globalRules, tool), "deny", `opencode.jsonc must deny ${tool}`)
+  }
+
+  const agentsDir = path.join(packageRoot, "agents")
+  const files = (await fs.readdir(agentsDir)).filter((f) => f.endsWith(".md")).sort()
+  assert.ok(files.includes("review.md"))
+
+  for (const file of files) {
+    const id = file.slice(0, -3)
+    const agent = parseAgent(id, await fs.readFile(path.join(agentsDir, file), "utf8"))
+    const combined = [...globalRules, ...agent.permissions]
+    const expected = id === "review" ? "allow" : "deny"
+    for (const tool of LUMEN_TOOLS) {
+      assert.equal(
+        effectiveEffect(combined, tool),
+        expected,
+        `agent "${id}" expected ${expected} for ${tool}`,
+      )
+    }
+    if (id === "review") {
+      assert.equal(agent.mode, "primary")
+      assert.equal(effectiveEffect(combined, "sbash"), "allow")
+      for (const blocked of ["edit", "shell", "subagent", "webfetch", "websearch", "tavily_tavily_search"]) {
+        assert.equal(effectiveEffect(combined, blocked), "deny", `review must deny ${blocked}`)
+      }
+    }
+  }
 })

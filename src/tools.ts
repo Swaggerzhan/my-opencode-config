@@ -24,9 +24,26 @@ type Context = Parameters<NonNullable<Parameters<typeof Plugin.define>[0]["setup
 const exec = promisify(execFile)
 
 const WHITELIST = new Set(["git", "openspec", "ls", "rm", "rmdir"])
+const REVIEW_GIT_READONLY = new Set([
+  "diff",
+  "show",
+  "log",
+  "grep",
+  "blame",
+  "status",
+  "rev-parse",
+  "merge-base",
+  "ls-files",
+  "ls-tree",
+  "cat-file",
+  "shortlog",
+  "describe",
+  "name-rev",
+  "rev-list",
+])
 
 // Agents whose only command channel is sbash.
-const SBASH_ONLY = new Set(["codeleader", "coder", "insight"])
+const SBASH_ONLY = new Set(["codeleader", "coder", "insight", "review"])
 // Agents that must not see sbash (full shell, or read-only).
 const SBASH_HIDDEN = new Set(["main", "codebuilder", "general", "scout"])
 
@@ -76,9 +93,29 @@ export async function setupTools(ctx: Context): Promise<() => void> {
         if (!WHITELIST.has(command)) {
           return { content: `command not allowed: ${command} (whitelist: git, openspec, ls, rm, rmdir)` }
         }
+        if (context.agent === "review" && command !== "git" && command !== "ls") {
+          return { content: `command not allowed for review agent: ${command} (read-only whitelist: git, ls)` }
+        }
         let argv: string[]
         if (command === "git" || command === "openspec") {
           argv = splitArgv(input.args ?? "")
+          if (context.agent === "review" && command === "git") {
+            const subcommand = argv[0]
+            if (!subcommand) {
+              return { content: "git requires a read-only subcommand for review agent" }
+            }
+            if (subcommand.startsWith("-")) {
+              return {
+                content: `git global options before subcommand are not allowed for review agent: ${subcommand}`,
+              }
+            }
+            if (!REVIEW_GIT_READONLY.has(subcommand)) {
+              return { content: `git subcommand not allowed for review agent: ${subcommand}` }
+            }
+            if (argv.some((arg) => arg === "--output" || arg.startsWith("--output="))) {
+              return { content: "git --output is not allowed for review agent" }
+            }
+          }
         } else {
           // Requiring absolute paths also blocks flag injection, since an
           // argument starting with "/" is never parsed as a flag.

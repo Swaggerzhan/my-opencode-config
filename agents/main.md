@@ -21,6 +21,15 @@ permissions:
   - action: sbash
     resource: "*"
     effect: deny
+  - action: lumen_add_comment
+    resource: "*"
+    effect: deny
+  - action: lumen_list_comments
+    resource: "*"
+    effect: deny
+  - action: lumen_delete_comment
+    resource: "*"
+    effect: deny
   - action: shell
     resource: "*"
     effect: allow

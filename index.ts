@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { setupAgents } from "./src/agents"
 import { setupTools } from "./src/tools"
+import { setupLumenReview } from "./src/lumen-review"
 import { setupInstructions } from "./src/instructions"
 import { setupMcp } from "./src/mcp"
 import { initializeConfig } from "./src/config"
@@ -20,7 +21,10 @@ export default Plugin.define({
       cleanups.push(await setupProviders(ctx))
       if (on("agents")) cleanups.push(await setupAgents(ctx))
       if (on("instructions")) cleanups.push(await setupInstructions(ctx))
-      if (on("tools")) cleanups.push(await setupTools(ctx))
+      if (on("tools")) {
+        cleanups.push(await setupTools(ctx))
+        cleanups.push(await setupLumenReview(ctx))
+      }
       if (on("mcp")) await setupMcp(ctx)
       return cleanup
     } catch (err) {

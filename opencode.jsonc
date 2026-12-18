@@ -71,6 +71,9 @@
     { "action": "websearch", "resource": "*", "effect": "allow" },
     { "action": "skill", "resource": "*", "effect": "allow" },
     { "action": "sbash", "resource": "*", "effect": "deny" },
+    { "action": "lumen_add_comment", "resource": "*", "effect": "deny" },
+    { "action": "lumen_list_comments", "resource": "*", "effect": "deny" },
+    { "action": "lumen_delete_comment", "resource": "*", "effect": "deny" },
     { "action": "external_directory", "resource": "*", "effect": "allow" }
   ],
 

@@ -84,9 +84,12 @@ test("registers bundled agents, title and default without creating global agent 
     const cleanup = await setupAgents(ctx as never)
     try {
       await setImmediate()
-      assert.deepEqual([...agents.keys()].sort(), ["codebuilder", "codeleader", "coder", "general", "insight", "main", "scout", "title"])
+      assert.deepEqual([...agents.keys()].sort(), ["codebuilder", "codeleader", "coder", "general", "insight", "main", "review", "scout", "title"])
       assert.equal(selected(), "main")
       assert.equal(agents.get("main")?.mode, "primary")
+      assert.equal(agents.get("review")?.mode, "primary")
+      assert.equal(agents.get("review")?.color, "#A855F7")
+      assert.deepEqual(agents.get("review")?.model, { providerID: "M-Kimi", id: "kimi-k3", variant: "max" })
       assert.equal(agents.get("coder")?.mode, "all")
       assert.equal(agents.get("general")?.mode, "subagent")
       assert.match(agents.get("general")!.system!, /general-purpose agent/)
