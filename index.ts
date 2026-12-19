@@ -6,6 +6,7 @@ import { setupInstructions } from "./src/instructions"
 import { setupMcp } from "./src/mcp"
 import { initializeConfig } from "./src/config"
 import { setupProviders } from "./src/providers"
+import { setupDocs } from "./src/docs"
 
 export default Plugin.define({
   id: "my-opencode-config",
@@ -26,6 +27,7 @@ export default Plugin.define({
         cleanups.push(await setupLumenReview(ctx))
       }
       if (on("mcp")) await setupMcp(ctx)
+      if (on("docs")) cleanups.push(await setupDocs(ctx))
       return cleanup
     } catch (err) {
       await cleanup()

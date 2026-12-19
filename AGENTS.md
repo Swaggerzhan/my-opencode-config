@@ -25,10 +25,15 @@ Layout:
 - `agents/` — agent definitions (V2 frontmatter: `permissions` list; no
   `name` field, the filename is the ID; no `model` field, models are injected
   from the mapping at registration time)
-- `my-opencode-config.jsonc` — bundled provider definitions and agent→model
-  mapping; the global copy supplies user overrides. `src/config.ts` merges
-  agents per agent and provider objects recursively; arrays and scalars replace
-  defaults. Provider and agent mapping edits both hot-reload.
+- `my-opencode-config.jsonc` — bundled provider definitions, agent→model
+  mapping, and `docs` server defaults (`docs.enabled: false`); the global copy
+  supplies user overrides. `src/config.ts` merges agents per agent and provider
+  / docs objects recursively; arrays and scalars replace defaults. Provider,
+  agent mapping, and docs server edits all hot-reload.
+- `src/docs/` — optional read-only, zero-auth Markdown/HTML docs server
+  (`setupDocs`, process-global singleton `DocsRuntime` with `codeGeneration`
+  tracking for `/reload`, `HttpWorker` + `WorkerRenderPool`, `DocsWatcher` +
+  SSE live sync, offline KaTeX/Shiki/Mermaid, no symlinks).
 - `src/providers.ts` — reads `package`, `name`, `settings`, `headers`, `body`,
   and `models`, recursively resolves `{env:...}`, and registers providers through
   `ctx.provider.transform` / `editor.add` only when trimmed `settings.baseURL`
@@ -54,7 +59,8 @@ Layout:
 
 Development: `npm install` once (runtime deps are installed by OpenCode for
 managed installs, but local path loading does not install them), then
-`npx tsc --noEmit` to typecheck and `npm test`.
+`npx tsc --noEmit` to typecheck, `npm test` to run unit/frontend tests, and
+`npm run test:coverage` to enforce the 80% branch coverage gate.
 Do not name a script `build`/`prepare`/`prepack`/`install`: pacote runs git-dep
 preparation when any of those exist, and OpenCode's bundled npm-cli fails that
 step ("git dep preparation failed").

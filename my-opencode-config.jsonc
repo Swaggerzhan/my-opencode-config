@@ -134,5 +134,29 @@
 
     // Hidden maintenance agents
     "title": "M-DeepSeek/deepseek-v4-flash#max"
+  },
+
+  // Read-only, zero-auth Markdown/HTML docs server bound to the OpenCode service.
+  // Runs in dedicated worker threads with offline KaTeX, Shiki, Mermaid, full-text
+  // search, and live SSE sync (no symlinks, zero disk writes).
+  //
+  // Disabled by default so fresh installs do not open a port automatically.
+  // Set "enabled": true and list full absolute project_dir paths in "include";
+  // each entry exposes "${project_dir}/docs/". All edits hot-reload on save.
+  "docs": {
+    "enabled": false,          // true: start live; false: stop and release port/workers
+    "host": "127.0.0.1",       // use "0.0.0.0" for LAN / remote browser access
+    "port": 8000,              // changing host/port hot-rebinds without restart
+    "title": "Docs Center",
+    "workers": 2,              // render worker pool size (1..8), hot-resizable
+    "mode": "include",         // "include" (explicit list below) | "exclude" (reserved)
+    "include": [
+      // Full absolute project directory paths (each probes "<project_dir>/docs/"):
+      // "/path/to/project-a",
+      // "/path/to/project-b"
+    ],
+    "exclude": [],             // reserved for future "exclude" mode
+    "ignore": [".*", "node_modules", "__pycache__", "*.tmp", "*.swp", "*~"],
+    "maxFileBytes": 5242880    // 5 MiB per-file read limit
   }
 }

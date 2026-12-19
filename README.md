@@ -1,7 +1,7 @@
 # my-opencode-config
 
 个人 OpenCode 配置,以插件形式分发:agents、`sbash` 工具、
-MCP 服务器、权限底线、全局指令、provider 配置与 agent 模型映射。
+MCP 服务器、权限底线、全局指令、provider 配置、agent 模型映射与内置只读文档服务器。
 
 要求:OpenCode V2(`opencode --version` ≥ 2.0)。
 
@@ -52,11 +52,11 @@ npm install   # 必须执行:本地路径加载不会自动安装依赖
 仅在目标文件不存在时复制。已有文件不修改、不合并,升级不覆盖,卸载保留;
 后续更新由用户手动编辑这两份文件。初始化仅在服务端本地创建文件,不会修改远程客户端配置。
 
-### my-opencode-config.jsonc(provider / agent 模型)
+### my-opencode-config.jsonc(provider / agent 模型 / docs 服务器)
 
 插件读取包内默认与全局目录中的用户配置:`agents` 按 agent 合并,
-`providers` 对象递归合并,数组与标量由用户值覆盖。provider 配置及 agent
-模型映射保存后均热重载。
+`providers` 与 `docs` 对象递归合并,数组与标量由用户值覆盖。provider 配置、agent
+模型映射与 `docs` 文档服务器配置保存后均热重载。
 
 `providers` 支持 `package`、`name`、`settings`、`headers`、`body`、`models`,
 其中 `{env:...}` 会递归解析。解析后的 `settings.baseURL` 去除首尾空白后非空,
@@ -75,6 +75,34 @@ npm install   # 必须执行:本地路径加载不会自动安装依赖
 
 `dep_search` 不再由插件自动注册;如需本地依赖图谱查询,见
 [docs/codebase-memory-mcp.md](docs/codebase-memory-mcp.md),在自己的 `opencode.jsonc` 中配置。
+
+### 文档服务器（`docs`）
+
+插件内置一个随 `opencode service` 启停的**纯只读、无鉴权**本地 Markdown/HTML
+文档服务器（运行在独立 HTTP 子线程 + 渲染线程池，不阻塞 OpenCode 主事件循环）：
+
+- **离线渲染**：`markdown-it` + GFM + KaTeX 服务端公式 + Shiki 双主题高亮 + Mermaid 离线图表（含全屏缩放灯箱）+ GitHub Alerts / MkDocs Admonitions + 中文/英文内存全文搜索（`Cmd K`）。
+- **AI 编辑实时同步**：SSE 局部无刷新更新（划词或灯箱打开时暂缓不打断）；支持高频写入防抖、中间态容错与删文件最后快照保留。
+- **只读与无软链**：仅放行 `GET` / `HEAD`，零磁盘写入，严格拒绝所有层级软链接。
+
+默认关闭（`enabled: false`）。在 `~/.config/opencode/my-opencode-config.jsonc` 中追加即可热启动，每个 `include` 条目填写项目**完整绝对路径**，自动暴露 `${project_dir}/docs/` 下的全部文档与静态资源：
+
+```jsonc
+{
+  "docs": {
+    "enabled": true,
+    "host": "0.0.0.0",        // 仅本机访问用 "127.0.0.1"
+    "port": 8001,             // 修改后热重绑端口，不丢旧连接
+    "workers": 2,             // 渲染线程池大小（1..8），支持热扩缩容
+    "include": [
+      "/path/to/your-project",
+      "/path/to/another-project"
+    ]
+  }
+}
+```
+
+完整配置项与默认值见 [`my-opencode-config.jsonc`](my-opencode-config.jsonc)，渲染效果示例见 [docs/example.md](docs/example.md)，设计文档见 [docs/docs-server.md](docs/docs-server.md)。
 
 ### opencode.jsonc(可选的全局配置模板)
 
@@ -175,7 +203,8 @@ agents、工具与 MCP 均为插件运行时内存注册,卸载并重启服务�
         "agents": true,       // agent 内存注册 + 模型映射 + 内置 agent 裁剪 + 默认 agent
         "instructions": true, // AGENTS_.md 注入
         "tools": true,        // sbash + shell 剔除
-        "mcp": { "tavily": true }
+        "mcp": { "tavily": true },
+        "docs": true          // 内置只读 Markdown/HTML 文档服务器（需同时在配置中设 docs.enabled: true）
       }
     }
   ]

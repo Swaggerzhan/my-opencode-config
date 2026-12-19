@@ -21,6 +21,7 @@ export type ProviderConfig = Omit<Partial<Provider.Info>, "id" | "activation"> &
 export interface PluginConfig {
   agents: Record<string, string>
   providers: Record<string, ProviderConfig>
+  docs?: Record<string, unknown>
 }
 
 const bundledFile = path.join(packageRoot, "my-opencode-config.jsonc")
@@ -55,6 +56,7 @@ async function readConfig(file: string): Promise<PluginConfig> {
       Object.entries(isRecord(parsed.agents) ? parsed.agents : {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
     ),
     providers: (isRecord(parsed.providers) ? parsed.providers : {}) as Record<string, ProviderConfig>,
+    docs: isRecord(parsed.docs) ? parsed.docs : undefined,
   }
 }
 
@@ -82,6 +84,7 @@ export async function loadConfig(reloading = false): Promise<PluginConfig> {
     return {
       agents: { ...config.agents, ...user.agents },
       providers: mergeRecords(config.providers, user.providers) as Record<string, ProviderConfig>,
+      docs: config.docs || user.docs ? mergeRecords(config.docs ?? {}, user.docs ?? {}) : undefined,
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {

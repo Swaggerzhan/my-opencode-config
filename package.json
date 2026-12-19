@@ -4,7 +4,8 @@
   "description": "Personal OpenCode V2 configuration as a plugin: agents, tools, MCP servers, permissions, instructions.",
   "type": "module",
   "scripts": {
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "test:coverage": "tsx --test --experimental-test-coverage --test-coverage-branches=80 test/*.test.ts"
   },
   "exports": {
     ".": "./index.ts",
@@ -13,10 +14,23 @@
   "dependencies": {
     "@opencode/plugin": ">=2.0.0",
     "jsonc-parser": "^3.3.1",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.1.1",
+    "markdown-it-deflist": "^4.0.0",
+    "markdown-it-footnote": "^4.1.0",
+    "markdown-it-mark": "^4.0.0",
+    "markdown-it-sub": "^2.0.0",
+    "markdown-it-sup": "^2.0.0",
+    "mermaid": "^13.0.0",
+    "sanitize-html": "^2.19.0",
+    "shiki": "^4.6.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "@types/node": "^26.6.3",
+    "@types/sanitize-html": "^2.16.2",
+    "playwright-core": "^1.66.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
