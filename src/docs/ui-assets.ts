@@ -497,11 +497,58 @@ button:hover .icon, a:hover .icon { color: var(--text-1); }
 .sidebar {
   position: sticky;
   top: var(--header-h);
+  z-index: 10;
   height: calc(100vh - var(--header-h));
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   background: var(--l0);
   border-right: 1px solid var(--line);
+}
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 16px 12px 32px;
+}
+
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  z-index: 25;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.resizer-sidebar { right: -5px; }
+.resizer-toc { left: -5px; }
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+}
+.resizer:hover::after,
+.resizer:focus-visible::after {
+  background: var(--line-strong);
+}
+.resizer.dragging::after {
+  background: var(--accent);
+}
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+body.is-resizing iframe {
+  pointer-events: none !important;
 }
 
 .sidebar-filter {
@@ -731,10 +778,19 @@ button:hover .icon, a:hover .icon { color: var(--text-1); }
 .toc-aside {
   position: sticky;
   top: var(--header-h);
+  z-index: 10;
   height: calc(100vh - var(--header-h));
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   background: var(--l0);
   border-left: 1px solid var(--line);
+}
+.toc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 24px 16px 32px;
 }
 .toc-title {
@@ -1247,6 +1303,7 @@ details.admonition > summary.admonition-title { cursor: pointer; }
     box-shadow: var(--shadow-modal);
   }
   .sidebar.open { transform: translateX(0); }
+  .resizer { display: none; }
   .article-wrap { padding: 20px 16px 48px; }
   .card-grid { grid-template-columns: minmax(0, 1fr); }
   .project-select-wrap { max-width: 160px; }
@@ -1289,6 +1346,138 @@ export const SITE_JS = `(() => {
   if (menuBtn && sidebarEl) {
     menuBtn.addEventListener("click", () => sidebarEl.classList.toggle("open"));
   }
+
+  // Resizable sidebar & TOC panels (drag edge, double-click reset, keyboard arrows, persisted)
+  function wireResizer(opts) {
+    const handle = document.getElementById(opts.handleId);
+    const panel = document.getElementById(opts.panelId);
+    if (!handle || !panel) return;
+
+    function clampWidth(raw) {
+      const other = opts.otherPanelId ? document.getElementById(opts.otherPanelId) : null;
+      const otherW = other && getComputedStyle(other).display !== "none" ? other.getBoundingClientRect().width : 0;
+      const maxByViewport = Math.max(opts.min, window.innerWidth - otherW - 360);
+      const upper = Math.min(opts.max, maxByViewport);
+      return Math.round(Math.min(upper, Math.max(opts.min, raw)));
+    }
+
+    function applyWidth(px, persist) {
+      const clamped = clampWidth(px);
+      root.style.setProperty(opts.cssVar, clamped + "px");
+      handle.setAttribute("aria-valuenow", String(clamped));
+      handle.setAttribute("aria-valuemin", String(opts.min));
+      handle.setAttribute("aria-valuemax", String(opts.max));
+      if (persist) {
+        try { localStorage.setItem(opts.storageKey, String(clamped)); } catch {}
+      }
+      return clamped;
+    }
+
+    function resetWidth() {
+      root.style.removeProperty(opts.cssVar);
+      try { localStorage.removeItem(opts.storageKey); } catch {}
+      handle.setAttribute("aria-valuenow", String(opts.defaultWidth));
+    }
+
+    function syncCurrentWidth() {
+      if (window.innerWidth <= 899) return;
+      let saved = null;
+      try {
+        const raw = localStorage.getItem(opts.storageKey);
+        if (raw !== null) {
+          const n = parseInt(raw, 10);
+          if (!Number.isNaN(n)) saved = n;
+        }
+      } catch {}
+      if (saved !== null) applyWidth(saved, false);
+      else handle.setAttribute("aria-valuenow", String(Math.round(panel.getBoundingClientRect().width) || opts.defaultWidth));
+    }
+    syncCurrentWidth();
+    window.addEventListener("resize", syncCurrentWidth);
+
+    let activePointerId = null;
+    let startX = 0;
+    let startW = 0;
+    let lastApplied = opts.defaultWidth;
+
+    function finishDrag() {
+      if (activePointerId === null) return;
+      activePointerId = null;
+      handle.classList.remove("dragging");
+      document.body.classList.remove("is-resizing");
+      applyWidth(lastApplied, true);
+    }
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || window.innerWidth <= 899) return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startW = panel.getBoundingClientRect().width;
+      lastApplied = startW;
+      handle.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      const delta = opts.side === "left" ? (e.clientX - startX) : (startX - e.clientX);
+      lastApplied = applyWidth(startW + delta, false);
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      finishDrag();
+    });
+
+    window.addEventListener("pointercancel", (e) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      finishDrag();
+    });
+
+    handle.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      resetWidth();
+    });
+
+    handle.addEventListener("keydown", (e) => {
+      const cur = panel.getBoundingClientRect().width;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        applyWidth(opts.side === "left" ? cur - 16 : cur + 16, true);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        applyWidth(opts.side === "left" ? cur + 16 : cur - 16, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        resetWidth();
+      }
+    });
+  }
+
+  wireResizer({
+    handleId: "sidebar-resizer",
+    panelId: "docs-sidebar",
+    otherPanelId: "docs-toc",
+    cssVar: "--sidebar-w",
+    storageKey: "docs.sidebarWidth",
+    side: "left",
+    min: 160,
+    max: 560,
+    defaultWidth: 224,
+  });
+  wireResizer({
+    handleId: "toc-resizer",
+    panelId: "docs-toc",
+    otherPanelId: "docs-sidebar",
+    cssVar: "--toc-w",
+    storageKey: "docs.tocWidth",
+    side: "right",
+    min: 160,
+    max: 440,
+    defaultWidth: 208,
+  });
 
   const projectSelect = document.getElementById("project-switcher");
   if (projectSelect) {

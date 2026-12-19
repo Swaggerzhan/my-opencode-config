@@ -42,7 +42,17 @@ function formatDate(ms: number): string {
 }
 
 function renderEarlyThemeScript(): string {
-  return `<script>try{var t=localStorage.getItem("docs.theme")||(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);var w=localStorage.getItem("docs.width");if(w==="compact")document.documentElement.setAttribute("data-width","compact");}catch(e){}</script>`
+  return `<script>try{var t=localStorage.getItem("docs.theme")||(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.setAttribute("data-theme",t);var w=localStorage.getItem("docs.width");if(w==="compact")document.documentElement.setAttribute("data-width","compact");var sw=parseInt(localStorage.getItem("docs.sidebarWidth")||"",10);if(sw>=160&&sw<=560)document.documentElement.style.setProperty("--sidebar-w",sw+"px");var tw=parseInt(localStorage.getItem("docs.tocWidth")||"",10);if(tw>=160&&tw<=440)document.documentElement.style.setProperty("--toc-w",tw+"px");}catch(e){}</script>`
+}
+
+function renderSidebarAside(sidebarHtml: string): string {
+  return `<aside class="sidebar" id="docs-sidebar">
+    <div class="sidebar-scroll">
+      <input type="text" id="sidebar-filter" class="sidebar-filter" placeholder="筛选文件..." autocomplete="off" />
+      <div id="sidebar-tree-root">${sidebarHtml}</div>
+    </div>
+    <div class="resizer resizer-sidebar" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整目录树宽度" tabindex="0" title="拖拽调整宽度 · 双击重置"></div>
+  </aside>`
 }
 
 function renderSearchModal(projectDir?: string): string {
@@ -347,10 +357,7 @@ export function renderMarkdownPage(params: {
     showWidthToggle: true,
   })}
 <div class="layout">
-  <aside class="sidebar" id="docs-sidebar">
-    <input type="text" id="sidebar-filter" class="sidebar-filter" placeholder="筛选文件..." autocomplete="off" />
-    <div id="sidebar-tree-root">${sidebarHtml}</div>
-  </aside>
+  ${renderSidebarAside(sidebarHtml)}
   <main class="main-surface">
     <div class="article-wrap">
       <div id="live-banner-slot"></div>
@@ -369,9 +376,12 @@ export function renderMarkdownPage(params: {
       ${pagerHtml}
     </div>
   </main>
-  <aside class="toc-aside" aria-label="本页目录">
-    <h2 class="toc-title">本页目录</h2>
-    <ul class="toc-list" id="doc-toc-list">${tocHtml}</ul>
+  <aside class="toc-aside" id="docs-toc" aria-label="本页目录">
+    <div class="resizer resizer-toc" id="toc-resizer" role="separator" aria-orientation="vertical" aria-label="调整本页目录宽度" tabindex="0" title="拖拽调整宽度 · 双击重置"></div>
+    <div class="toc-scroll">
+      <h2 class="toc-title">本页目录</h2>
+      <ul class="toc-list" id="doc-toc-list">${tocHtml}</ul>
+    </div>
   </aside>
 </div>
 ${renderSearchModal(params.projectDir)}
@@ -469,10 +479,7 @@ export function renderDirectoryPage(params: {
     showWidthToggle: true,
   })}
 <div class="layout no-toc">
-  <aside class="sidebar" id="docs-sidebar">
-    <input type="text" id="sidebar-filter" class="sidebar-filter" placeholder="筛选文件..." autocomplete="off" />
-    <div id="sidebar-tree-root">${sidebarHtml}</div>
-  </aside>
+  ${renderSidebarAside(sidebarHtml)}
   <main class="main-surface">
     <div class="article-wrap">
       <div id="live-banner-slot"></div>
@@ -522,10 +529,7 @@ export function renderHtmlShellPage(params: {
     showWidthToggle: false,
   })}
 <div class="layout no-toc">
-  <aside class="sidebar" id="docs-sidebar">
-    <input type="text" id="sidebar-filter" class="sidebar-filter" placeholder="筛选文件..." autocomplete="off" />
-    <div id="sidebar-tree-root">${sidebarHtml}</div>
-  </aside>
+  ${renderSidebarAside(sidebarHtml)}
   <main class="html-shell">
     <div id="live-banner-slot"></div>
     <div class="html-bar">
@@ -575,10 +579,7 @@ export function renderNotFoundPage(params: {
       showWidthToggle: false,
     })}
 <div class="layout no-toc">
-  <aside class="sidebar" id="docs-sidebar">
-    <input type="text" id="sidebar-filter" class="sidebar-filter" placeholder="筛选文件..." autocomplete="off" />
-    <div id="sidebar-tree-root">${sidebarHtml}</div>
-  </aside>
+  ${renderSidebarAside(sidebarHtml)}
   <main class="main-surface">
     <div class="article-wrap">
       <div class="empty-state">

@@ -44,6 +44,10 @@ test("Frontend UI in real Chromium: layout geometry, line spacing, KaTeX, Mermai
     liveFile,
     `# Live Sync Initial\n\n第一版正文内容。\n\n\`\`\`mermaid\nsequenceDiagram\n    A->>B: hello\n\`\`\`\n`,
   )
+  await fs.writeFile(
+    path.join(liveProj, "docs", "frame.html"),
+    `<!doctype html><html><title>Frame</title><body><h1>Embedded HTML</h1></body></html>`,
+  )
 
   const server = new DocsHttpServer({
     executor: new InlineRenderExecutor(),
@@ -231,6 +235,119 @@ test("Frontend UI in real Chromium: layout geometry, line spacing, KaTeX, Mermai
     assert.equal(await page.textContent(".sync-label"), "已暂停")
     await page.click('[data-action="toggle-sync"]')
     assert.equal(await page.textContent(".sync-label"), "实时")
+
+    // 3b. Resizable sidebar & TOC: real mouse drag, clamp bounds, localStorage persistence, dblclick reset, and HTML iframe compatibility
+    const sidebarBefore = await page.evaluate(() => {
+      const sb = document.getElementById("docs-sidebar")!.getBoundingClientRect()
+      const handle = document.getElementById("sidebar-resizer")!
+      const hr = handle.getBoundingClientRect()
+      return {
+        w: Math.round(sb.width),
+        hx: hr.left + hr.width / 2,
+        hy: hr.top + hr.height / 2,
+        cursor: getComputedStyle(handle).cursor,
+      }
+    })
+    assert.equal(sidebarBefore.w, 224)
+    assert.equal(sidebarBefore.cursor, "col-resize")
+
+    // Drag sidebar handle +140px to the right
+    await page.mouse.move(sidebarBefore.hx, sidebarBefore.hy)
+    await page.mouse.down()
+    await page.mouse.move(sidebarBefore.hx + 140, sidebarBefore.hy, { steps: 8 })
+    const duringDrag = await page.evaluate(() => ({
+      resizing: document.body.classList.contains("is-resizing"),
+      w: Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width),
+    }))
+    assert.equal(duringDrag.resizing, true)
+    assert.ok(Math.abs(duringDrag.w - 364) <= 2, `expected ~364px while dragging, got ${duringDrag.w}`)
+    await page.mouse.up()
+
+    const afterSidebarDrag = await page.evaluate(() => ({
+      resizing: document.body.classList.contains("is-resizing"),
+      w: Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width),
+      saved: localStorage.getItem("docs.sidebarWidth"),
+    }))
+    assert.equal(afterSidebarDrag.resizing, false)
+    assert.ok(Math.abs(afterSidebarDrag.w - 364) <= 2)
+    assert.equal(afterSidebarDrag.saved, String(afterSidebarDrag.w))
+
+    // Width survives full page reload
+    await page.reload({ waitUntil: "networkidle" })
+    const afterReloadW = await page.evaluate(() => Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width))
+    assert.equal(afterReloadW, afterSidebarDrag.w)
+
+    // Clamp to minimum (160px) and maximum (560px)
+    const handleMid = await page.evaluate(() => {
+      const r = document.getElementById("sidebar-resizer")!.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    await page.mouse.move(handleMid.x, handleMid.y)
+    await page.mouse.down()
+    await page.mouse.move(10, handleMid.y, { steps: 4 })
+    await page.mouse.up()
+    assert.equal(
+      await page.evaluate(() => Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width)),
+      160,
+    )
+
+    const handleMin = await page.evaluate(() => {
+      const r = document.getElementById("sidebar-resizer")!.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    await page.mouse.move(handleMin.x, handleMin.y)
+    await page.mouse.down()
+    await page.mouse.move(900, handleMin.y, { steps: 6 })
+    await page.mouse.up()
+    assert.equal(
+      await page.evaluate(() => Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width)),
+      560,
+    )
+
+    // Double-click resets sidebar to default 224px
+    await page.dblclick("#sidebar-resizer")
+    const afterSidebarReset = await page.evaluate(() => ({
+      w: Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width),
+      saved: localStorage.getItem("docs.sidebarWidth"),
+    }))
+    assert.equal(afterSidebarReset.w, 224)
+    assert.equal(afterSidebarReset.saved, null)
+
+    // Right TOC resizer: drag left to widen by +80px, then double-click reset
+    const tocBefore = await page.evaluate(() => {
+      const r = document.getElementById("toc-resizer")!.getBoundingClientRect()
+      return {
+        w: Math.round(document.getElementById("docs-toc")!.getBoundingClientRect().width),
+        hx: r.left + r.width / 2,
+        hy: r.top + r.height / 2,
+      }
+    })
+    assert.equal(tocBefore.w, 208)
+    await page.mouse.move(tocBefore.hx, tocBefore.hy)
+    await page.mouse.down()
+    await page.mouse.move(tocBefore.hx - 80, tocBefore.hy, { steps: 6 })
+    await page.mouse.up()
+    const tocAfter = await page.evaluate(() => Math.round(document.getElementById("docs-toc")!.getBoundingClientRect().width))
+    assert.ok(Math.abs(tocAfter - 288) <= 2, `expected ~288px TOC width, got ${tocAfter}`)
+    await page.dblclick("#toc-resizer")
+    assert.equal(
+      await page.evaluate(() => Math.round(document.getElementById("docs-toc")!.getBoundingClientRect().width)),
+      208,
+    )
+
+    // Dragging sidebar over an HTML iframe page must not lose pointer events
+    await page.goto(`${origin}/p${liveProj}/docs/frame.html`, { waitUntil: "networkidle" })
+    const frameHandle = await page.evaluate(() => {
+      const r = document.getElementById("sidebar-resizer")!.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    await page.mouse.move(frameHandle.x, frameHandle.y)
+    await page.mouse.down()
+    await page.mouse.move(frameHandle.x + 120, frameHandle.y, { steps: 6 })
+    await page.mouse.up()
+    const frameSidebarW = await page.evaluate(() => Math.round(document.getElementById("docs-sidebar")!.getBoundingClientRect().width))
+    assert.ok(Math.abs(frameSidebarW - 344) <= 2, `expected ~344px on HTML iframe page, got ${frameSidebarW}`)
+    await page.dblclick("#sidebar-resizer")
 
     // 4. Live SSE DOM patching, incomplete Mermaid resilience, and deleted-file snapshot retention!
     await page.goto(`${origin}/p${liveProj}/docs/live.md`, { waitUntil: "networkidle" })
