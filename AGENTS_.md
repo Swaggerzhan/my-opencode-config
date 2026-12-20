@@ -1,4 +1,4 @@
-# Project Rules
+# System Rules
 
 ## Output Specifications
 
@@ -18,3 +18,5 @@ If removing a section does not affect decision-making, do not include it.
   accordingly. Do not leave comments or placeholders merely to preserve it;
   retain concise rationale only as an intentional decision record or when
   required by project conventions.
+- Do not use inline code (backtick spans such as `word`) in Markdown prose;
+  fenced code blocks are unaffected.
