@@ -136,6 +136,20 @@ export function decodePathSegments(rawRel: string): string[] | null {
   return out
 }
 
+// Splits an already URL-decoded relative path (e.g. from URLSearchParams) without double-decoding `%`.
+export function splitSafeRelPath(relPath: string): string[] | null {
+  if (!relPath) return []
+  const out: string[] = []
+  for (const seg of relPath.split("/")) {
+    if (seg === "") continue
+    if (seg === "." || seg === ".." || seg.includes("\\") || seg.includes("\0")) {
+      return null
+    }
+    out.push(seg)
+  }
+  return out
+}
+
 export function encodeRelPath(relPath: string): string {
   if (!relPath) return ""
   return relPath

@@ -102,6 +102,7 @@ test("DocsHttpServer enforces read-only, full project_dir routes, deep dirs, HTM
     "---\ntitle: 深层文档\ntags: [raft]\nauthor: alice\n---\n# 深层文档\n\n## 第一节\n\n正文含公式 $x^2$ 与图片 ![图](./pic.png)。\n",
   )
   await fs.writeFile(path.join(projA, "docs", "dir1", "dir2", "dir3", "empty.md"), "")
+  await fs.writeFile(path.join(projA, "docs", "100%done.md"), "# Percent File\n\nWorks without double decode.\n")
   await fs.writeFile(path.join(projA, "docs", "dir1", "dir2", "dir3", "pic.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
   await fs.writeFile(path.join(projA, "docs", "dir1", "dir2", "dir3", "icon.svg"), "<svg></svg>")
   await fs.writeFile(path.join(projA, "docs", "dir1", "dir2", "dir3", "secret.sh"), "echo nope")
@@ -254,9 +255,29 @@ test("DocsHttpServer enforces read-only, full project_dir routes, deep dirs, HTM
       `${origin}/_api/doc?project=${encodeURIComponent(projA)}&path=${encodeURIComponent("dir1/dir2/dir3/xxx.md")}`,
     )
     assert.equal(docApi.status, 200)
-    const docJson = (await docApi.json()) as { title: string; tocHtml: string }
+    const docJson = (await docApi.json()) as { title: string; tocHtml: string; version: string; frontmatterHtml: string }
     assert.equal(docJson.title, "深层文档")
     assert.match(docJson.tocHtml, /第一节/)
+    assert.match(docJson.version, /^[0-9a-f]{16}$/)
+    assert.match(docJson.frontmatterHtml, /raft/)
+
+    // Conditional /_api/doc returns 304 on matching since or If-None-Match
+    const doc304Since = await fetch(
+      `${origin}/_api/doc?project=${encodeURIComponent(projA)}&path=${encodeURIComponent("dir1/dir2/dir3/xxx.md")}&since=${docJson.version}`,
+    )
+    assert.equal(doc304Since.status, 304)
+    const doc304Etag = await fetch(
+      `${origin}/_api/doc?project=${encodeURIComponent(projA)}&path=${encodeURIComponent("dir1/dir2/dir3/xxx.md")}`,
+      { headers: { "if-none-match": `"${docJson.version}"` } },
+    )
+    assert.equal(doc304Etag.status, 304)
+
+    // Filename containing literal `%` must not fail double-decoding in /_api/doc
+    const pctDocApi = await fetch(
+      `${origin}/_api/doc?project=${encodeURIComponent(projA)}&path=${encodeURIComponent("100%done.md")}`,
+    )
+    assert.equal(pctDocApi.status, 200)
+    assert.equal(((await pctDocApi.json()) as { title: string }).title, "Percent File")
 
     assert.equal((await fetch(`${origin}/_api/doc?project=/nope&path=a.md`)).status, 404)
     assert.equal((await fetch(`${origin}/_api/doc?project=${encodeURIComponent(projA)}&path=`)).status, 400)
@@ -271,12 +292,19 @@ test("DocsHttpServer enforces read-only, full project_dir routes, deep dirs, HTM
 
     const treeApi = await fetch(`${origin}/_api/tree?project=${encodeURIComponent(projA)}&active=dir1/dir2/dir3/xxx.md`)
     assert.equal(treeApi.status, 200)
+    const treeHashHeader = treeApi.headers.get("x-docs-tree-hash") ?? ""
+    assert.ok(treeHashHeader.length > 0)
     assert.match(await treeApi.text(), /深层文档/)
+    const tree304 = await fetch(
+      `${origin}/_api/tree?project=${encodeURIComponent(projA)}&active=dir1/dir2/dir3/xxx.md&since=${treeHashHeader}`,
+    )
+    assert.equal(tree304.status, 304)
     assert.equal((await fetch(`${origin}/_api/tree?project=/nope`)).status, 404)
 
     // 7. SSE Live Sync: edit doc, edit asset, delete doc, create missing docs/, rebind + EADDRINUSE rollback
     const sseHead = await fetch(`${origin}/_api/events`, { method: "HEAD" })
     assert.equal(sseHead.status, 200)
+    assert.equal(sseHead.headers.get("x-accel-buffering"), "no")
 
     const sse = openSse(
       `${origin}/_api/events?project=${encodeURIComponent(projA)}&path=${encodeURIComponent("dir1/dir2/dir3/xxx.md")}`,
@@ -364,6 +392,49 @@ test("DocsHttpServer polling fallback and SSE heartbeat operate cleanly when wat
     await sse.connected
     await fs.writeFile(path.join(proj, "docs", "a.md"), "# v2 polled update\n")
     await waitFor(() => sse.events.some((e) => e.type === "doc.updated" && e.relPath === "a.md"))
+    sse.close()
+  } finally {
+    await server.shutdown()
+    await fs.rm(base, { recursive: true, force: true })
+  }
+})
+
+test("DocsHttpServer attaches watchers when missing_docs transitions to ready via HTTP force-reload or page request", async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "moc-srv-late-"))
+  const projA = path.join(base, "late-a")
+  const projB = path.join(base, "late-b")
+  await fs.mkdir(projA, { recursive: true })
+  await fs.mkdir(projB, { recursive: true })
+
+  // Start with maxWatchDirs=0 so initial missing_docs has no parent watcher; then verify page/home probe re-syncs cleanly.
+  const server = new DocsHttpServer({
+    executor: new InlineRenderExecutor(),
+    treeTtlMs: 10,
+    pollIntervalMs: 60_000,
+    watcherOptions: { fileDebounceMs: 30, treeDebounceMs: 30, graceMs: 40 },
+  })
+  try {
+    const cfg = parseDocsConfig({ enabled: true, host: "127.0.0.1", port: 0, workers: 1, include: [projA, projB] })
+    const bound = await server.start(1, cfg)
+    const origin = `http://${bound.host}:${bound.port}`
+
+    // Create projA/docs and hit homepage with force-reload
+    await fs.mkdir(path.join(projA, "docs"), { recursive: true })
+    await fs.writeFile(path.join(projA, "docs", "a.md"), "# A v1\n")
+    const homeRes = await fetch(`${origin}/`, { headers: { "cache-control": "no-cache" } })
+    assert.equal(homeRes.status, 200)
+    assert.match(await homeRes.text(), /1 md/)
+
+    // Create projB/docs and hit /p/projB/docs/ directly
+    await fs.mkdir(path.join(projB, "docs"), { recursive: true })
+    await fs.writeFile(path.join(projB, "docs", "b.md"), "# B v1\n")
+    const bRes = await fetch(`${origin}/p${projB}/docs/b.md`)
+    assert.equal(bRes.status, 200)
+
+    const sse = openSse(`${origin}/_api/events?project=${encodeURIComponent(projB)}&path=b.md`)
+    await sse.connected
+    await fs.writeFile(path.join(projB, "docs", "b.md"), "# B v2\n")
+    await waitFor(() => sse.events.some((e) => e.type === "doc.updated" && e.relPath === "b.md"))
     sse.close()
   } finally {
     await server.shutdown()

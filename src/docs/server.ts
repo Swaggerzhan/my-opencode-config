@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { createReadStream, promises as fs } from "node:fs"
 import http, { type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -18,12 +19,15 @@ import {
   isMarkdownExt,
   RAW_MIME_TYPES,
   readConsistentFile,
+  splitSafeRelPath,
   verifyPathNoSymlink,
   type DirNode,
   type FileNode,
 } from "./tree"
 import {
+  computeDocVersion,
   renderDirectoryPage,
+  renderFrontmatterTags,
   renderHomePage,
   renderHtmlShellPage,
   renderMarkdownPage,
@@ -98,6 +102,17 @@ function isForceReload(req: IncomingMessage): boolean {
   const cc = String(req.headers["cache-control"] ?? "").toLowerCase()
   const pragma = String(req.headers["pragma"] ?? "").toLowerCase()
   return cc.includes("no-cache") || cc.includes("max-age=0") || pragma.includes("no-cache")
+}
+
+function matchesConditionalVersion(req: IncomingMessage, sinceParam: string | null, version: string): boolean {
+  if (!version) return false
+  if (sinceParam && sinceParam === version) return true
+  const inm = req.headers["if-none-match"]
+  if (typeof inm === "string") {
+    const normalized = inm.replace(/^W\//, "").replace(/^"|"$/g, "")
+    if (normalized === version) return true
+  }
+  return false
 }
 
 export class DocsHttpServer {
@@ -250,6 +265,8 @@ export class DocsHttpServer {
           }
         })
       })
+      // Disable requestTimeout (defaults to 5m in Bun/Node) so long-lived SSE streams are not terminated.
+      srv.requestTimeout = 0
       const onError = (err: Error) => reject(err)
       srv.once("error", onError)
       srv.listen(port, host, () => {
@@ -289,6 +306,10 @@ export class DocsHttpServer {
     if (!this.heartbeatTimer) {
       this.heartbeatTimer = setInterval(() => {
         for (const client of Array.from(this.sseClients)) {
+          if (client.res.writableEnded || client.res.destroyed) {
+            this.sseClients.delete(client)
+            continue
+          }
           try {
             client.res.write(": ping\n\n")
           } catch {
@@ -302,6 +323,7 @@ export class DocsHttpServer {
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
         if (this.closed || this.sseClients.size === 0) return
+        void this.watcher.verifyProjectRoots()
         for (const state of this.byDir.values()) {
           if (this.watcher.isPollingFallback(state.projectDir)) {
             void this.pollFallbackProject(state)
@@ -368,10 +390,22 @@ export class DocsHttpServer {
     this.byDir = nextMap
     this.rootsByLengthDesc = Array.from(nextMap.values()).sort((a, b) => b.projectDir.length - a.projectDir.length)
 
-    await this.watcher.syncProjects(
-      Array.from(nextMap.values()).map((p) => ({ projectDir: p.projectDir, status: p.status })),
-      config.ignore,
+    await this.syncWatcherProjects()
+  }
+
+  private syncWatcherProjects(): Promise<void> {
+    return this.watcher.syncProjects(
+      Array.from(this.byDir.values()).map((p) => ({ projectDir: p.projectDir, status: p.status })),
+      this.config?.ignore ?? [],
     )
+  }
+
+  private computeHomeHash(): string {
+    const h = createHash("sha1")
+    for (const state of this.byDir.values()) {
+      h.update(`${state.projectDir}\0${state.status}\0${state.treeHash}\0${state.docCount.md}:${state.docCount.html}\n`)
+    }
+    return h.digest("hex").slice(0, 12)
   }
 
   private async ensureTree(state: ProjectState, force: boolean): Promise<DirNode> {
@@ -402,6 +436,10 @@ export class DocsHttpServer {
     if (this.sseClients.size === 0) return
     const payload = `data: ${JSON.stringify(event)}\n\n`
     for (const client of Array.from(this.sseClients)) {
+      if (client.res.writableEnded || client.res.destroyed) {
+        this.sseClients.delete(client)
+        continue
+      }
       const relevant =
         event.type === "project.updated" ||
         !client.projectDir ||
@@ -451,6 +489,7 @@ export class DocsHttpServer {
     await this.ensureTree(state, true)
     if (state.treeHash !== prevHash) {
       this.broadcast({ type: "tree.updated", projectDir, treeHash: state.treeHash })
+      this.scheduleIndexProject(projectDir, state.files.map((f) => f.relPath))
     }
   }
 
@@ -627,17 +666,32 @@ export class DocsHttpServer {
     // 1. Homepage
     if (pathname === "/" || pathname === "") {
       if (isForceReload(req)) {
+        let statusChanged = false
         await Promise.all(
           Array.from(this.byDir.values()).map(async (state) => {
+            const prevStatus = state.status
             const nextStatus = await this.probeProjectStatus(state.projectDir)
+            if (nextStatus !== prevStatus) statusChanged = true
             state.status = nextStatus
-            if (nextStatus === "ready") await this.ensureTree(state, true)
+            if (nextStatus === "ready") {
+              await this.ensureTree(state, true)
+              if (prevStatus !== "ready") {
+                this.scheduleIndexProject(state.projectDir, state.files.map((f) => f.relPath))
+              }
+            }
           }),
         )
+        if (statusChanged) await this.syncWatcherProjects()
       }
       setBaseSecurityHeaders(res, true)
       res.setHeader("Cache-Control", "no-store")
-      sendText(res, 200, renderHomePage(config.title, this.getProjectSummaries()), headOnly, "text/html; charset=utf-8")
+      sendText(
+        res,
+        200,
+        renderHomePage(config.title, this.getProjectSummaries(), this.computeHomeHash()),
+        headOnly,
+        "text/html; charset=utf-8",
+      )
       return
     }
 
@@ -678,6 +732,7 @@ export class DocsHttpServer {
         cacheEntries: this.renderCache.size,
         cacheBytes: this.renderCache.totalBytes,
         indexedDocs: this.searchIndex.size,
+        homeHash: this.computeHomeHash(),
       }
       sendJson(res, 200, status, headOnly)
       return
@@ -701,10 +756,13 @@ export class DocsHttpServer {
       res.setHeader("Content-Type", "text/event-stream; charset=utf-8")
       res.setHeader("Cache-Control", "no-cache, no-transform")
       res.setHeader("Connection", "keep-alive")
+      res.setHeader("X-Accel-Buffering", "no")
       if (headOnly) {
         res.end()
         return
       }
+      req.socket?.setTimeout?.(0)
+      res.setTimeout?.(0)
       res.flushHeaders?.()
       const client: SseClient = {
         id: this.nextSseId++,
@@ -714,10 +772,17 @@ export class DocsHttpServer {
         relPath: parsedUrl.searchParams.get("path") ?? undefined,
       }
       this.sseClients.add(client)
-      res.write(`: connected rev=${this.revision}\n\n`)
-      req.on("close", () => {
+      const removeClient = () => {
         this.sseClients.delete(client)
-      })
+      }
+      req.on("close", removeClient)
+      res.on("close", removeClient)
+      res.on("error", removeClient)
+      try {
+        res.write(`: connected rev=${this.revision}\n\n`)
+      } catch {
+        removeClient()
+      }
       return
     }
 
@@ -731,7 +796,7 @@ export class DocsHttpServer {
         sendJson(res, 404, { error: "project not found" }, headOnly)
         return
       }
-      const segs = decodePathSegments(relPath)
+      const segs = splitSafeRelPath(relPath)
       if (!segs || segs.length === 0) {
         sendJson(res, 400, { error: "invalid path" }, headOnly)
         return
@@ -743,16 +808,28 @@ export class DocsHttpServer {
       }
       try {
         const doc = await this.renderMarkdownCached(verified.absPath, verified.ext === ".mdx", config.maxFileBytes)
+        const tocHtml = renderTocListHtml(doc.toc)
+        const frontmatterHtml = renderFrontmatterTags(doc.frontmatter)
+        const version = computeDocVersion(doc, tocHtml, frontmatterHtml)
+        res.setHeader("ETag", `"${version}"`)
+        res.setHeader("Cache-Control", "no-store")
+        if (matchesConditionalVersion(req, parsedUrl.searchParams.get("since"), version)) {
+          res.statusCode = 304
+          res.end()
+          return
+        }
         sendJson(
           res,
           200,
           {
             title: doc.title,
             html: doc.html,
-            tocHtml: renderTocListHtml(doc.toc),
+            tocHtml,
+            frontmatterHtml,
             frontmatter: doc.frontmatter,
             hasMermaid: doc.hasMermaid,
             hasMath: doc.hasMath,
+            version,
           },
           headOnly,
         )
@@ -777,6 +854,13 @@ export class DocsHttpServer {
       }
       const tree = await this.ensureTree(state, true)
       res.setHeader("Cache-Control", "no-store")
+      res.setHeader("ETag", `"${state.treeHash}"`)
+      res.setHeader("X-Docs-Tree-Hash", state.treeHash)
+      if (matchesConditionalVersion(req, parsedUrl.searchParams.get("since"), state.treeHash)) {
+        res.statusCode = 304
+        res.end()
+        return
+      }
       sendText(res, 200, renderSidebarTreeHtml(projectDir, tree, active), headOnly, "text/html; charset=utf-8")
       return
     }
@@ -816,6 +900,8 @@ export class DocsHttpServer {
         if (recheck === "ready") {
           state.status = "ready"
           await this.ensureTree(state, true)
+          this.scheduleIndexProject(state.projectDir, state.files.map((f) => f.relPath))
+          await this.syncWatcherProjects()
         } else {
           setBaseSecurityHeaders(res, true)
           sendText(
@@ -896,6 +982,7 @@ export class DocsHttpServer {
             projects: this.getProjectSummaries(),
             projectDir: state.projectDir,
             tree,
+            treeHash: state.treeHash,
             dirNode: fallbackNode,
           }),
           headOnly,
@@ -917,6 +1004,7 @@ export class DocsHttpServer {
             projectDir: state.projectDir,
             relPath,
             tree,
+            treeHash: state.treeHash,
           }),
           headOnly,
           "text/html; charset=utf-8",
@@ -963,6 +1051,7 @@ export class DocsHttpServer {
           projectDir: state.projectDir,
           relPath,
           tree,
+          treeHash: state.treeHash,
           doc,
           neighbors,
         }),

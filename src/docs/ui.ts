@@ -1,7 +1,21 @@
+import { createHash } from "node:crypto"
 import type { RenderedMarkdown, TocItem } from "./protocol"
 import { escapeHtml } from "./renderer"
 import { encodeRelPath, type DirNode, type FileNode } from "./tree"
 import { ASSET_VERSION } from "./ui-assets"
+
+export function computeDocVersion(doc: RenderedMarkdown, tocHtml: string, frontmatterHtml: string): string {
+  return createHash("sha1")
+    .update(doc.title)
+    .update("\0")
+    .update(doc.html)
+    .update("\0")
+    .update(tocHtml)
+    .update("\0")
+    .update(frontmatterHtml)
+    .digest("hex")
+    .slice(0, 16)
+}
 
 export interface ProjectSummary {
   projectDir: string
@@ -236,7 +250,7 @@ ${params.bodyHtml}
 </html>`
 }
 
-export function renderHomePage(siteTitle: string, projects: ProjectSummary[]): string {
+export function renderHomePage(siteTitle: string, projects: ProjectSummary[], homeHash = ""): string {
   const ready = projects.filter((p) => p.status === "ready")
   const missing = projects.filter((p) => p.status === "missing_docs")
 
@@ -298,11 +312,11 @@ ${renderSearchModal()}`
     pageTitle: siteTitle,
     includeKatexCss: false,
     bodyHtml,
-    pageMeta: { kind: "home", siteTitle, liveEnabled: true },
+    pageMeta: { kind: "home", siteTitle, homeHash, liveEnabled: true },
   })
 }
 
-function renderFrontmatterTags(frontmatter: Record<string, unknown>): string {
+export function renderFrontmatterTags(frontmatter: Record<string, unknown>): string {
   const tags: string[] = []
   const rawTags = frontmatter.tags
   if (Array.isArray(rawTags)) {
@@ -326,11 +340,14 @@ export function renderMarkdownPage(params: {
   projectDir: string
   relPath: string
   tree: DirNode
+  treeHash?: string
   doc: RenderedMarkdown
   neighbors: { prev?: FileNode; next?: FileNode }
 }): string {
   const rawUrl = rawFileUrl(params.projectDir, params.relPath)
   const tocHtml = renderTocListHtml(params.doc.toc)
+  const frontmatterHtml = renderFrontmatterTags(params.doc.frontmatter)
+  const docVersion = computeDocVersion(params.doc, tocHtml, frontmatterHtml)
   const sidebarHtml = renderSidebarTreeHtml(params.projectDir, params.tree, params.relPath)
   const pagerHtml =
     params.neighbors.prev || params.neighbors.next
@@ -362,7 +379,7 @@ export function renderMarkdownPage(params: {
     <div class="article-wrap">
       <div id="live-banner-slot"></div>
       <div class="article-meta-bar">
-        ${renderFrontmatterTags(params.doc.frontmatter)}
+        <div id="doc-frontmatter-slot">${frontmatterHtml}</div>
         <div class="doc-actions">
           <a class="action-pill" href="${escapeHtml(rawUrl)}" target="_blank" rel="noopener">原始 .md</a>
           <button type="button" class="action-pill" data-action="copy-md">复制 MD</button>
@@ -397,6 +414,8 @@ ${renderLightboxModal()}`
       projectDir: params.projectDir,
       relPath: params.relPath,
       rawUrl,
+      docVersion,
+      treeHash: params.treeHash ?? "",
       liveEnabled: true,
     },
   })
@@ -407,6 +426,7 @@ export function renderDirectoryPage(params: {
   projects: ProjectSummary[]
   projectDir: string
   tree: DirNode
+  treeHash?: string
   dirNode: DirNode
 }): string {
   const sidebarHtml = renderSidebarTreeHtml(params.projectDir, params.tree, params.dirNode.relPath)
@@ -504,6 +524,7 @@ ${renderSearchModal(params.projectDir)}`
       siteTitle: params.siteTitle,
       projectDir: params.projectDir,
       relPath: params.dirNode.relPath,
+      treeHash: params.treeHash ?? "",
       liveEnabled: true,
     },
   })
@@ -515,6 +536,7 @@ export function renderHtmlShellPage(params: {
   projectDir: string
   relPath: string
   tree: DirNode
+  treeHash?: string
 }): string {
   const rawUrl = rawFileUrl(params.projectDir, params.relPath)
   const sidebarHtml = renderSidebarTreeHtml(params.projectDir, params.tree, params.relPath)
@@ -554,6 +576,7 @@ ${renderSearchModal(params.projectDir)}`
       projectDir: params.projectDir,
       relPath: params.relPath,
       rawUrl,
+      treeHash: params.treeHash ?? "",
       liveEnabled: true,
     },
   })

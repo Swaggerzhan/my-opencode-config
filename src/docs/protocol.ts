@@ -62,4 +62,5 @@ export interface HealthStatus {
   cacheEntries: number
   cacheBytes: number
   indexedDocs: number
+  homeHash: string
 }

@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto"
+import { readdirSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { Worker } from "node:worker_threads"
 import type { Plugin } from "@opencode/plugin"
 import { loadConfig, watchConfig } from "../config"
@@ -7,8 +11,29 @@ import type { ControlRequest, ControlResponse } from "./protocol"
 type Context = Parameters<NonNullable<Parameters<typeof Plugin.define>[0]["setup"]>>[0]
 
 const RUNTIME_KEY = Symbol.for("my-opencode-config.docsRuntime")
-// Unique per module-load generation so OpenCode /reload respawns HttpWorker with fresh code even when refs > 1.
-const MODULE_GENERATION = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+const DOCS_SOURCE_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+// Content fingerprint of bundled src/docs runtime sources.
+// Works identically for local-path dev installs and GitHub installs updated via `opencode plugin update`:
+// - Unchanged code across multi-location boots/evictions -> identical hash -> zero spurious worker restarts.
+// - Actual code changes on /reload or plugin update -> new hash -> cleanly restarts HttpWorker once.
+export function computeDocsCodeFingerprint(docsDir = DOCS_SOURCE_DIR): string {
+  try {
+    const files = readdirSync(docsDir)
+      .filter((name) => /\.(ts|js|mjs|cjs)$/.test(name) && !name.endsWith(".d.ts"))
+      .sort()
+    const hash = createHash("sha1")
+    for (const name of files) {
+      hash.update(name)
+      hash.update("\0")
+      hash.update(readFileSync(path.join(docsDir, name)))
+      hash.update("\0")
+    }
+    return hash.digest("hex").slice(0, 16)
+  } catch {
+    return import.meta.url
+  }
+}
 
 export interface DocsRuntimeOptions {
   workerUrl?: URL
@@ -23,12 +48,13 @@ interface PendingControl {
 }
 
 export class DocsRuntime {
-  private readonly workerUrl: URL
+  private workerUrl: URL
   private readonly controlTimeoutMs: number
   private readonly restartDelayMs: number
 
+  readonly supportsWorkerUrlUpdate = true
   refs = 0
-  codeGeneration: string = MODULE_GENERATION
+  codeGeneration: string = computeDocsCodeFingerprint()
 
   private worker: Worker | null = null
   private watcher: { close(): void } | undefined
@@ -58,10 +84,17 @@ export class DocsRuntime {
     return this.worker !== null
   }
 
-  async attach(generation = MODULE_GENERATION): Promise<() => Promise<void>> {
+  get activeWorkerUrl(): URL {
+    return this.workerUrl
+  }
+
+  async attach(generation = computeDocsCodeFingerprint(), workerUrl?: URL): Promise<() => Promise<void>> {
     this.refs++
     const codeReloaded = this.codeGeneration !== generation
     this.codeGeneration = generation
+    if (workerUrl) {
+      this.workerUrl = workerUrl
+    }
 
     await this.enqueue(async () => {
       if (!this.watcher) {
@@ -285,5 +318,9 @@ function getGlobalRuntime(): DocsRuntime {
 
 export async function setupDocs(_ctx: Context): Promise<() => Promise<void>> {
   const runtime = getGlobalRuntime()
-  return runtime.attach(MODULE_GENERATION)
+  const workerUrl = new URL("./http-worker.ts", import.meta.url)
+  if (!runtime.supportsWorkerUrlUpdate) {
+    ;(runtime as unknown as { workerUrl: URL }).workerUrl = workerUrl
+  }
+  return runtime.attach(computeDocsCodeFingerprint(), workerUrl)
 }

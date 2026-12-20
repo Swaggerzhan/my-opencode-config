@@ -385,15 +385,90 @@ test("Frontend UI in real Chromium: layout geometry, line spacing, KaTeX, Mermai
     assert.match(afterDelete.articleText, /第二版无刷新正文/)
 
     // AI recreates live.md -> banner disappears automatically and fresh content appears!
-    await fs.writeFile(liveFile, `# Restored Doc\n\n重新创建后的内容。\n`)
+    await fs.writeFile(liveFile, `---\ntags: [live-v3]\n---\n# Restored Doc\n\n重新创建后的内容。\n`)
     await page.waitForFunction(
       () =>
         !document.getElementById("banner-deleted") &&
-        (document.getElementById("doc-article-body")?.textContent ?? "").includes("重新创建后的内容"),
+        (document.getElementById("doc-article-body")?.textContent ?? "").includes("重新创建后的内容") &&
+        (document.getElementById("doc-frontmatter-slot")?.textContent ?? "").includes("live-v3"),
       { timeout: 6000 },
     )
 
-    assert.deepEqual(errors, [], `Browser console/page errors detected: ${errors.join("; ")}`)
+    // 5. Text selection defers live patch with sticky pending banner; clearing selection auto-applies!
+    await page.evaluate(() => {
+      const p = document.querySelector("#doc-article-body p")!
+      const range = document.createRange()
+      range.selectNodeContents(p)
+      const sel = window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+    })
+    await fs.writeFile(liveFile, `---\ntags: [live-v4]\n---\n# Selection Deferred\n\n取消选中后自动生效的内容。\n`)
+    await page.waitForSelector("#banner-pending", { timeout: 6000 })
+    const slotPosition = await page.evaluate(() => getComputedStyle(document.getElementById("live-banner-slot")!).position)
+    assert.equal(slotPosition, "sticky")
+    // Clear selection -> auto-applies without clicking the button or reloading!
+    await page.evaluate(() => {
+      window.getSelection()?.removeAllRanges()
+    })
+    await page.waitForFunction(
+      () =>
+        !document.getElementById("banner-pending") &&
+        (document.getElementById("doc-article-body")?.textContent ?? "").includes("取消选中后自动生效的内容") &&
+        (document.getElementById("doc-frontmatter-slot")?.textContent ?? "").includes("live-v4"),
+      { timeout: 6000 },
+    )
+
+    // 6. Server restart / SSE disconnect while doc edits happen offline -> reconnect resyncs automatically!
+    const fixedPort = bound.port
+    await server.shutdown()
+    await fs.writeFile(liveFile, `---\ntags: [after-reconnect]\n---\n# Reconnected Doc\n\n断线重连后自动补拉的内容。\n`)
+    const server2 = new DocsHttpServer({
+      executor: new InlineRenderExecutor(),
+      indexDebounceMs: 20,
+      watcherOptions: { fileDebounceMs: 40, treeDebounceMs: 40, graceMs: 60 },
+    })
+    try {
+      await server2.start(
+        2,
+        parseDocsConfig({
+          enabled: true,
+          host: "127.0.0.1",
+          port: fixedPort,
+          title: "Docs Center",
+          workers: 1,
+          include: [packageRoot, liveProj],
+        }),
+      )
+      await page.waitForFunction(
+        () =>
+          (document.getElementById("doc-article-body")?.textContent ?? "").includes("断线重连后自动补拉的内容") &&
+          (document.getElementById("doc-frontmatter-slot")?.textContent ?? "").includes("after-reconnect") &&
+          document.querySelector(".sync-label")?.textContent === "实时",
+        { timeout: 10_000 },
+      )
+      assert.equal(
+        await page.evaluate(() => (window as unknown as Record<string, string>).__sentinel),
+        "no-reload",
+        "SSE reconnect resync should patch DOM in-place without full reload",
+      )
+
+      // 7. Homepage (/) live-updates when a new doc is added to a project!
+      await page.goto(`${origin}/`, { waitUntil: "networkidle" })
+      await fs.writeFile(path.join(liveProj, "docs", "added-on-home.md"), "# Home Live\n")
+      await page.waitForFunction(
+        () => (document.body.textContent ?? "").includes("2 md · 1 html"),
+        { timeout: 6000 },
+      )
+    } finally {
+      await server2.shutdown()
+    }
+
+    assert.deepEqual(
+      errors.filter((e) => !e.includes("ERR_CONNECTION_REFUSED")),
+      [],
+      `Browser console/page errors detected: ${errors.join("; ")}`,
+    )
   } finally {
     await browser.close()
     await server.shutdown()

@@ -679,6 +679,11 @@ body.is-resizing iframe {
 }
 
 /* Live Banners (Deleted Snapshot / Pending Update) */
+#live-banner-slot {
+  position: sticky;
+  top: calc(var(--header-h) + 8px);
+  z-index: 30;
+}
 .status-banner {
   display: flex;
   align-items: center;
@@ -690,11 +695,12 @@ body.is-resizing iframe {
   border-radius: var(--radius-ctrl);
   font-size: 13px;
   color: var(--text-1);
-  background: var(--warn-bg);
-  border-left: 2px solid var(--warn-stripe);
+  background: var(--l1);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--warn-stripe);
+  box-shadow: var(--shadow-card-hover);
 }
 .status-banner.info {
-  background: var(--info-bg);
   border-left-color: var(--accent);
 }
 .status-banner-actions {
@@ -1707,6 +1713,7 @@ export const SITE_JS = `(() => {
   }
   function closeLightbox() {
     if (lightbox) lightbox.classList.remove("open");
+    flushPendingIfIdle();
   }
   if (lightbox) {
     lightbox.querySelector('[data-action="lightbox-close"]')?.addEventListener("click", closeLightbox);
@@ -1731,14 +1738,19 @@ export const SITE_JS = `(() => {
   }
 
   // Active TOC spy
+  let tocObserver = null;
   function wireTocSpy() {
+    if (tocObserver) {
+      tocObserver.disconnect();
+      tocObserver = null;
+    }
     const links = Array.from(document.querySelectorAll(".toc-aside .toc-link"));
     if (links.length === 0) return;
     const headings = links
       .map((a) => document.getElementById(decodeURIComponent((a.getAttribute("href") || "").slice(1))))
       .filter(Boolean);
     if (headings.length === 0) return;
-    const observer = new IntersectionObserver((entries) => {
+    tocObserver = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (entry.isIntersecting) {
           const id = entry.target.id;
@@ -1746,7 +1758,7 @@ export const SITE_JS = `(() => {
         }
       }
     }, { rootMargin: "-64px 0px -75% 0px", threshold: 0 });
-    headings.forEach((h) => observer.observe(h));
+    headings.forEach((h) => tocObserver.observe(h));
   }
   wireTocSpy();
 
@@ -1861,11 +1873,17 @@ export const SITE_JS = `(() => {
     }
   });
 
-  // Live Sync (SSE) with intermediate/deletion protection
+  // Live Sync (SSE) with reconnect resync, sequence guards, and intermediate/deletion protection
   const syncBtn = document.querySelector('[data-action="toggle-sync"]');
   let syncPaused = false;
   try { syncPaused = localStorage.getItem("docs.syncPaused") === "1"; } catch {}
   let pendingUpdate = false;
+  let currentDocVersion = page.docVersion || "";
+  let currentTreeHash = page.treeHash || "";
+  let docFetchSeq = 0;
+  let docFetchController = null;
+  let docRetryTimer = null;
+  let selectionTimer = null;
 
   function setSyncIndicator(state, label) {
     if (!syncBtn) return;
@@ -1890,7 +1908,7 @@ export const SITE_JS = `(() => {
     document.getElementById("apply-pending-btn")?.addEventListener("click", () => {
       removeBanner("banner-pending");
       pendingUpdate = false;
-      void fetchAndPatchDoc();
+      void fetchAndPatchDoc({ conditional: false });
     });
   }
 
@@ -1918,7 +1936,22 @@ export const SITE_JS = `(() => {
     return false;
   }
 
-  async function fetchAndPatchDoc() {
+  function flushPendingIfIdle() {
+    if (!pendingUpdate || isUserBusyReading()) return;
+    pendingUpdate = false;
+    removeBanner("banner-pending");
+    void fetchAndPatchDoc({ conditional: true });
+  }
+
+  document.addEventListener("selectionchange", () => {
+    if (!pendingUpdate) return;
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(flushPendingIfIdle, 180);
+  });
+
+  async function fetchAndPatchDoc(opts) {
+    const conditional = Boolean(opts && opts.conditional);
+    const attempt = (opts && opts.attempt) || 0;
     if (!page.projectDir || !page.relPath) return;
     if (page.kind === "html") {
       const iframe = document.getElementById("html-doc-iframe");
@@ -1929,16 +1962,46 @@ export const SITE_JS = `(() => {
       return;
     }
     if (page.kind !== "md") return;
+    if (docRetryTimer) { clearTimeout(docRetryTimer); docRetryTimer = null; }
+    if (docFetchController) { try { docFetchController.abort(); } catch {} }
+    const seq = ++docFetchSeq;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    docFetchController = controller;
     const params = new URLSearchParams({ project: page.projectDir, path: page.relPath });
+    if (conditional && currentDocVersion) params.set("since", currentDocVersion);
     try {
-      const resp = await fetch("/_api/doc?" + params.toString(), { cache: "no-store" });
-      if (!resp.ok) return;
+      const resp = await fetch("/_api/doc?" + params.toString(), {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined,
+      });
+      if (seq !== docFetchSeq) return;
+      if (resp.status === 304) {
+        removeBanner("banner-deleted");
+        removeBanner("banner-pending");
+        return;
+      }
+      if (!resp.ok) {
+        if ((resp.status === 404 || resp.status === 503) && attempt < 2) {
+          docRetryTimer = setTimeout(() => {
+            if (seq === docFetchSeq) void fetchAndPatchDoc({ conditional, attempt: attempt + 1 });
+          }, 450 * (attempt + 1));
+        }
+        return;
+      }
       const data = await resp.json();
+      if (seq !== docFetchSeq) return;
+      if (data.version) currentDocVersion = data.version;
       const scrollY = window.scrollY;
       removeBanner("banner-deleted");
       removeBanner("banner-pending");
       const articleEl = document.getElementById("doc-article-body");
-      if (articleEl && typeof data.html === "string") articleEl.innerHTML = data.html;
+      if (articleEl && typeof data.html === "string") {
+        articleEl.innerHTML = data.html || '<p style="color:var(--text-3);">文档内容为空</p>';
+      }
+      const fmSlot = document.getElementById("doc-frontmatter-slot");
+      if (fmSlot && typeof data.frontmatterHtml === "string") {
+        fmSlot.innerHTML = data.frontmatterHtml;
+      }
       const tocEl = document.getElementById("doc-toc-list");
       const tocInlineEl = document.getElementById("doc-toc-inline-list");
       if (typeof data.tocHtml === "string") {
@@ -1949,20 +2012,78 @@ export const SITE_JS = `(() => {
       window.scrollTo(0, scrollY);
       wireTocSpy();
       await renderAllMermaid(false);
-    } catch {}
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (seq === docFetchSeq && attempt < 2) {
+        docRetryTimer = setTimeout(() => {
+          if (seq === docFetchSeq) void fetchAndPatchDoc({ conditional, attempt: attempt + 1 });
+        }, 450 * (attempt + 1));
+      }
+    }
   }
 
-  async function refreshSidebarTree() {
+  async function refreshSidebarTree(opts) {
+    const conditional = Boolean(opts && opts.conditional);
     const container = document.getElementById("sidebar-tree-root");
-    if (!container || !page.projectDir) return;
+    if (!container || !page.projectDir) return false;
     const params = new URLSearchParams({ project: page.projectDir, active: page.relPath || "" });
+    if (conditional && currentTreeHash) params.set("since", currentTreeHash);
     try {
       const resp = await fetch("/_api/tree?" + params.toString(), { cache: "no-store" });
-      if (!resp.ok) return;
+      if (resp.status === 304) return false;
+      if (!resp.ok) return false;
+      const nextHash = resp.headers.get("X-Docs-Tree-Hash");
+      if (nextHash) currentTreeHash = nextHash;
       container.innerHTML = await resp.text();
       wireSidebarTree();
       applySidebarFilter();
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function resyncAll() {
+    if (syncPaused || !page.liveEnabled) return;
+    if (page.kind === "home") {
+      try {
+        const resp = await fetch("/_api/health", { cache: "no-store" });
+        if (!resp.ok) return;
+        const health = await resp.json();
+        if (health && health.homeHash && page.homeHash && health.homeHash !== page.homeHash) {
+          window.location.reload();
+        }
+      } catch {}
+      return;
+    }
+    if (page.kind === "dir") {
+      const changed = await refreshSidebarTree({ conditional: true });
+      if (changed && !syncPaused) window.location.reload();
+      return;
+    }
+    if (page.kind === "md") {
+      if (isUserBusyReading()) {
+        try {
+          const params = new URLSearchParams({ project: page.projectDir, path: page.relPath });
+          if (currentDocVersion) params.set("since", currentDocVersion);
+          const resp = await fetch("/_api/doc?" + params.toString(), { method: "HEAD", cache: "no-store" });
+          if (resp.status === 200) {
+            pendingUpdate = true;
+            showPendingBanner();
+          }
+        } catch {}
+      } else {
+        void fetchAndPatchDoc({ conditional: true });
+      }
+      void refreshSidebarTree({ conditional: true });
+      return;
+    }
+    if (page.kind === "html") {
+      const changed = await refreshSidebarTree({ conditional: true });
+      if (changed && !isUserBusyReading()) {
+        void fetchAndPatchDoc({ conditional: false });
+      }
+    }
   }
 
   if (syncBtn) {
@@ -1974,18 +2095,34 @@ export const SITE_JS = `(() => {
       if (!syncPaused && pendingUpdate) {
         pendingUpdate = false;
         removeBanner("banner-pending");
-        void fetchAndPatchDoc();
+        void fetchAndPatchDoc({ conditional: false });
+      } else if (!syncPaused) {
+        void resyncAll();
       }
     });
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void resyncAll();
+    }
+  });
+  window.addEventListener("online", () => {
+    void resyncAll();
+  });
 
   if (typeof EventSource !== "undefined" && page.liveEnabled) {
     const params = new URLSearchParams();
     if (page.projectDir) params.set("project", page.projectDir);
     if (page.relPath) params.set("path", page.relPath);
     const es = new EventSource("/_api/events?" + params.toString());
+    let hasOpenedOnce = false;
     es.onopen = () => {
       if (!syncPaused) setSyncIndicator("live", "实时");
+      if (hasOpenedOnce) {
+        void resyncAll();
+      }
+      hasOpenedOnce = true;
     };
     es.onerror = () => {
       if (!syncPaused) setSyncIndicator("reconnecting", "重连中");
@@ -1998,14 +2135,18 @@ export const SITE_JS = `(() => {
           pendingUpdate = true;
           showPendingBanner();
         } else {
-          void fetchAndPatchDoc();
+          void fetchAndPatchDoc({ conditional: false });
         }
       } else if (msg.type === "doc.deleted" && msg.projectDir === page.projectDir && msg.relPath === page.relPath) {
         showDeletedBanner(msg.nearestDir || "");
-        void refreshSidebarTree();
-      } else if (msg.type === "tree.updated" && msg.projectDir === page.projectDir) {
-        void refreshSidebarTree();
-        if (page.kind === "dir" && !syncPaused) window.location.reload();
+        void refreshSidebarTree({ conditional: false });
+      } else if (msg.type === "tree.updated") {
+        if (page.kind === "home" && !syncPaused) {
+          window.location.reload();
+        } else if (msg.projectDir === page.projectDir) {
+          void refreshSidebarTree({ conditional: false });
+          if (page.kind === "dir" && !syncPaused) window.location.reload();
+        }
       } else if (msg.type === "asset.updated" && msg.projectDir === page.projectDir) {
         if (page.kind === "html") {
           const iframe = document.getElementById("html-doc-iframe");

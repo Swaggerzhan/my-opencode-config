@@ -19,6 +19,7 @@ import {
   matchesIgnore,
   matchGlob,
   readConsistentFile,
+  splitSafeRelPath,
   verifyPathNoSymlink,
 } from "../src/docs/tree"
 
@@ -49,6 +50,14 @@ test("glob matching, extension helpers, and path segment encoding/decoding", () 
 
   assert.equal(encodeRelPath(""), "")
   assert.equal(encodeRelPath("dir1/中文 路径/a.md"), "dir1/%E4%B8%AD%E6%96%87%20%E8%B7%AF%E5%BE%84/a.md")
+
+  assert.deepEqual(splitSafeRelPath(""), [])
+  assert.deepEqual(splitSafeRelPath("dir1/100%coverage.md"), ["dir1", "100%coverage.md"])
+  assert.deepEqual(splitSafeRelPath("/a//b/"), ["a", "b"])
+  assert.equal(splitSafeRelPath("dir/../secret.md"), null)
+  assert.equal(splitSafeRelPath("./a.md"), null)
+  assert.equal(splitSafeRelPath("a\\b.md"), null)
+  assert.equal(splitSafeRelPath("a\0b.md"), null)
 })
 
 test("verifyPathNoSymlink rejects symlinks at every level, ignored names, and traversal", async () => {

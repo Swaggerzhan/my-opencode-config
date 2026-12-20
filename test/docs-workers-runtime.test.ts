@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { DocsRuntime, setupDocs } from "../src/docs"
+import { computeDocsCodeFingerprint, DocsRuntime, setupDocs } from "../src/docs"
 import { parseDocsConfig } from "../src/docs/config"
 import { handleControl } from "../src/docs/http-worker"
 import { WorkerRenderPool } from "../src/docs/pool"
@@ -232,10 +232,29 @@ test("DocsRuntime + HttpWorker support full hot reload: start, update, resize, r
     assert.equal((await fetch(`http://127.0.0.1:${port2}/p${projB}/docs/`)).status, 200)
     await assert.rejects(() => fetch(`http://127.0.0.1:${port1}/_api/health`))
 
-    // 7. Second Location attaches with a NEW codeGeneration (simulates OpenCode /reload while refs > 0!)
-    release2 = await runtime.attach("gen-2")
+    // 7. Second Location attaches with the SAME codeGeneration (simulates OpenCode multi-location boot/eviction!)
+    //    -> MUST NOT restart HttpWorker or bump revision!
+    const revBeforeSameGen = (
+      (await (await fetch(`http://127.0.0.1:${port2}/_api/health`)).json()) as { revision: number }
+    ).revision
+    const releaseSameGen = await runtime.attach("gen-1")
     assert.equal(runtime.refs, 2)
-    assert.equal((await fetch(`http://127.0.0.1:${port2}/_api/health`)).status, 200)
+    const revAfterSameGen = (
+      (await (await fetch(`http://127.0.0.1:${port2}/_api/health`)).json()) as { revision: number }
+    ).revision
+    assert.equal(revAfterSameGen, revBeforeSameGen, "same codeGeneration must not restart HttpWorker")
+    await releaseSameGen()
+    assert.equal(runtime.refs, 1)
+
+    // 7b. Second Location attaches with a NEW codeGeneration + workerUrl (simulates /reload or opencode plugin update!)
+    const nextWorkerUrl = new URL("../src/docs/http-worker.ts", import.meta.url)
+    release2 = await runtime.attach("gen-2", nextWorkerUrl)
+    assert.equal(runtime.refs, 2)
+    assert.equal(runtime.activeWorkerUrl.href, nextWorkerUrl.href)
+    const revAfterReload = (
+      (await (await fetch(`http://127.0.0.1:${port2}/_api/health`)).json()) as { revision: number }
+    ).revision
+    assert.ok(revAfterReload > revBeforeSameGen, "new codeGeneration must restart HttpWorker once")
 
     // Releasing first Location keeps server alive (refs: 2 -> 1)
     await release1()
@@ -249,9 +268,31 @@ test("DocsRuntime + HttpWorker support full hot reload: start, update, resize, r
     await waitFor(() => !runtime.isRunning)
     await assert.rejects(() => fetch(`http://127.0.0.1:${port2}/_api/health`))
 
-    // 9. Smoke-test global setupDocs entry with default disabled config
+    // 9. Smoke-test global setupDocs entry with default disabled config (and legacy singleton migration)
     const disposeGlobal = await setupDocs({} as never)
     await disposeGlobal()
+
+    const g = globalThis as Record<PropertyKey, unknown>
+    const runtimeKey = Symbol.for("my-opencode-config.docsRuntime")
+    const savedGlobal = g[runtimeKey]
+    try {
+      let migratedUrl: URL | undefined
+      let legacyAttachedGen = ""
+      g[runtimeKey] = {
+        workerUrl: new URL("file:///old-cache/http-worker.ts"),
+        async attach(gen: string) {
+          legacyAttachedGen = gen
+          migratedUrl = (this as { workerUrl: URL }).workerUrl
+          return async () => {}
+        },
+      }
+      const disposeMigrated = await setupDocs({} as never)
+      await disposeMigrated()
+      assert.match(legacyAttachedGen, /^[0-9a-f]{16}$/)
+      assert.ok(migratedUrl?.href.endsWith("/src/docs/http-worker.ts"))
+    } finally {
+      g[runtimeKey] = savedGlobal
+    }
   } finally {
     console.warn = origWarn
     if (release1) await release1()
@@ -261,4 +302,27 @@ test("DocsRuntime + HttpWorker support full hot reload: start, update, resize, r
     await fs.rm(xdg, { recursive: true, force: true })
     await fs.rm(workspace, { recursive: true, force: true })
   }
+})
+
+test("computeDocsCodeFingerprint is deterministic, reacts to source edits, ignores .d.ts, and falls back on missing dir", async () => {
+  const real1 = computeDocsCodeFingerprint()
+  const real2 = computeDocsCodeFingerprint()
+  assert.equal(real1, real2)
+  assert.match(real1, /^[0-9a-f]{16}$/)
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moc-fp-"))
+  try {
+    await fs.writeFile(path.join(tmp, "a.ts"), "export const v = 1\n")
+    await fs.writeFile(path.join(tmp, "types.d.ts"), "export type T = string\n")
+    const h1 = computeDocsCodeFingerprint(tmp)
+    await fs.writeFile(path.join(tmp, "types.d.ts"), "export type T = number\n")
+    assert.equal(computeDocsCodeFingerprint(tmp), h1, ".d.ts edits must not change runtime fingerprint")
+    await fs.writeFile(path.join(tmp, "a.ts"), "export const v = 2\n")
+    assert.notEqual(computeDocsCodeFingerprint(tmp), h1, ".ts edits must change runtime fingerprint")
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
+
+  const fallback = computeDocsCodeFingerprint(path.join(os.tmpdir(), "moc-definitely-does-not-exist-xyz"))
+  assert.ok(fallback.length > 0)
 })

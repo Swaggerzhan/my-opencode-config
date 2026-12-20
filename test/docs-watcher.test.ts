@@ -208,3 +208,82 @@ test("DocsWatcher detects missing_docs -> ready -> missing_docs transitions and 
     await fs.rm(base3, { recursive: true, force: true })
   }
 })
+
+test("DocsWatcher recovers when a watched subdirectory or docs root is deleted and recreated with a new inode", async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "moc-watch-inode-"))
+  const proj = path.join(base, "proj")
+  const docs = path.join(proj, "docs")
+  const sub = path.join(docs, "sub")
+  await fs.mkdir(sub, { recursive: true })
+  await fs.writeFile(path.join(sub, "doc.md"), "# v1\n")
+
+  const changed: string[] = []
+  const watcher = new DocsWatcher(
+    {
+      onFileChanged: (_p, relPath) => changed.push(relPath),
+      onFileDeleted: () => {},
+      onTreeDirty: () => {},
+      onProjectStatusChanged: () => {},
+    },
+    { fileDebounceMs: 30, maxWaitMs: 100, treeDebounceMs: 30, graceMs: 40 },
+  )
+
+  try {
+    await watcher.syncProjects([{ projectDir: proj, status: "ready" }], [".*"])
+    assert.equal(watcher.watchedDirCount, 2)
+
+    // 1. Delete & immediately recreate subdirectory (new inode!) + write a file inside.
+    await fs.rm(sub, { recursive: true, force: true })
+    await fs.mkdir(sub, { recursive: true })
+    await fs.writeFile(path.join(sub, "after-replace.md"), "# replaced v1\n")
+    await waitFor(() => changed.includes("sub/after-replace.md"))
+
+    // Subsequent edit inside the replaced subdirectory MUST still be detected!
+    const countBeforeEdit = changed.filter((p) => p === "sub/after-replace.md").length
+    await fs.writeFile(path.join(sub, "after-replace.md"), "# replaced v2\n")
+    await waitFor(() => changed.filter((p) => p === "sub/after-replace.md").length > countBeforeEdit)
+
+    // 2. Delete & immediately recreate root docs/ directory (new inode!), then verifyProjectRoots heals if needed.
+    await fs.rm(docs, { recursive: true, force: true })
+    await fs.mkdir(docs, { recursive: true })
+    await fs.writeFile(path.join(docs, "reborn.md"), "# reborn v1\n")
+    await watcher.verifyProjectRoots()
+    await waitFor(() => changed.includes("reborn.md"))
+
+    const rebornBefore = changed.filter((p) => p === "reborn.md").length
+    await fs.writeFile(path.join(docs, "reborn.md"), "# reborn v2\n")
+    await waitFor(() => changed.filter((p) => p === "reborn.md").length > rebornBefore)
+
+    // 3. Create nested dirs + write file in one burst -> file is discovered & watched.
+    await fs.mkdir(path.join(docs, "deep", "nest"), { recursive: true })
+    await fs.writeFile(path.join(docs, "deep", "nest", "burst.md"), "# burst\n")
+    await waitFor(() => changed.includes("deep/nest/burst.md"))
+
+    // 4. Child file named identical to its parent directory ("docs/docs.md" or "sub/sub") still triggers normal updates.
+    await fs.mkdir(path.join(docs, "docs"), { recursive: true })
+    await fs.writeFile(path.join(docs, "docs", "inner.md"), "# inner\n")
+    await waitFor(() => changed.includes("docs/inner.md"))
+
+    // 5. verifyProjectRoots handles missing_docs -> ready, ready -> missing_docs, and non-dir parent fallback.
+    const notDirProj = path.join(base, "not-a-dir")
+    const lateProj = path.join(base, "late-proj")
+    await fs.writeFile(notDirProj, "file")
+    await fs.mkdir(lateProj, { recursive: true })
+    await watcher.syncProjects(
+      [
+        { projectDir: proj, status: "ready" },
+        { projectDir: notDirProj, status: "missing_docs" },
+        { projectDir: lateProj, status: "missing_docs" },
+      ],
+      [".*"],
+    )
+    assert.equal(watcher.isPollingFallback(notDirProj), true)
+    await fs.mkdir(path.join(lateProj, "docs"), { recursive: true })
+    await watcher.verifyProjectRoots()
+    await fs.rm(path.join(lateProj, "docs"), { recursive: true, force: true })
+    await watcher.verifyProjectRoots()
+  } finally {
+    watcher.close()
+    await fs.rm(base, { recursive: true, force: true })
+  }
+})
