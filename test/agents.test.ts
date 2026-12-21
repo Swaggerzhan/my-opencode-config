@@ -45,14 +45,20 @@ test("parseAgent rejects broken templates instead of registering unrestricted de
   assert.throws(() => parseAgent("main", SOURCE.split("First paragraph")[0]))
 })
 
+function matchGlob(pattern: string, value: string): boolean {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
+  return new RegExp(`^${escaped}$`).test(value)
+}
+
 function effectiveEffect(
   rules: ReadonlyArray<{ action: string; resource: string; effect: string }>,
   action: string,
+  resource = "*",
 ): string | undefined {
   let matched: string | undefined
   for (const rule of rules) {
-    if (rule.resource !== "*") continue
-    if (rule.action === "*" || rule.action === action) {
+    if (!matchGlob(rule.resource, resource)) continue
+    if (matchGlob(rule.action, action)) {
       matched = rule.effect
     }
   }
@@ -87,8 +93,21 @@ test("only review agent allows lumen_* tools; global floor and all other agents 
     }
     if (id === "review") {
       assert.equal(agent.mode, "primary")
-      assert.equal(effectiveEffect(combined, "sbash"), "allow")
-      for (const blocked of ["edit", "shell", "subagent", "webfetch", "websearch", "tavily_tavily_search"]) {
+      assert.equal(effectiveEffect(combined, "shell"), "allow")
+      assert.equal(effectiveEffect(combined, "shell", "git diff HEAD~1 HEAD"), "allow")
+      assert.equal(effectiveEffect(combined, "shell", "rm -rf /tmp/x"), "deny")
+      assert.equal(effectiveEffect(combined, "shell", "git reset --hard HEAD"), "deny")
+      assert.equal(effectiveEffect(combined, "read", "build/out.o"), "deny")
+      for (const blocked of [
+        "edit",
+        "sbash",
+        "subagent",
+        "question",
+        "webfetch",
+        "websearch",
+        "tavily_tavily_search",
+        "dep_search_search_code",
+      ]) {
         assert.equal(effectiveEffect(combined, blocked), "deny", `review must deny ${blocked}`)
       }
     }
