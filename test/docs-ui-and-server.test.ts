@@ -260,6 +260,17 @@ test("DocsHttpServer enforces read-only, full project_dir routes, deep dirs, HTM
     assert.match(docJson.tocHtml, /第一节/)
     assert.match(docJson.version, /^[0-9a-f]{16}$/)
     assert.match(docJson.frontmatterHtml, /raft/)
+    assert.equal("navigation" in docJson, false)
+
+    const navRes = await fetch(`${docApi.url}&navigation=1`)
+    const navDoc = (await navRes.json()) as {
+      version: string
+      navigation: { rawUrl: string; breadcrumbsHtml: string; pagerHtml: string }
+    }
+    assert.equal(navDoc.version, docJson.version)
+    assert.equal(navDoc.navigation.rawUrl, `/raw${projA}/docs/dir1/dir2/dir3/xxx.md`)
+    assert.ok(navDoc.navigation.breadcrumbsHtml && mdHtml.includes(navDoc.navigation.breadcrumbsHtml))
+    assert.ok(navDoc.navigation.pagerHtml && mdHtml.includes(navDoc.navigation.pagerHtml))
 
     // Conditional /_api/doc returns 304 on matching since or If-None-Match
     const doc304Since = await fetch(

@@ -30,6 +30,7 @@ import {
   renderFrontmatterTags,
   renderHomePage,
   renderHtmlShellPage,
+  renderMarkdownNavigation,
   renderMarkdownPage,
   renderNotFoundPage,
   renderSidebarTreeHtml,
@@ -830,6 +831,10 @@ export class DocsHttpServer {
             hasMermaid: doc.hasMermaid,
             hasMath: doc.hasMath,
             version,
+            navigation:
+              parsedUrl.searchParams.get("navigation") === "1"
+                ? renderMarkdownNavigation(projectDir, relPath, findNeighbors(state.files, relPath))
+                : undefined,
           },
           headOnly,
         )

@@ -151,7 +151,7 @@ export function renderSidebarTreeHtml(
         const htmlTag = node.format === "html" ? '<span class="tag-html">HTML</span>' : ""
         const searchText = `${node.name} ${node.title} ${node.relPath}`
         return `<li class="tree-file-item" data-search="${escapeHtml(searchText)}">
-          <a class="tree-file-link${active ? " active" : ""}" href="${escapeHtml(href)}" title="${escapeHtml(node.relPath)}">
+          <a class="tree-file-link${active ? " active" : ""}" href="${escapeHtml(href)}" data-rel="${escapeHtml(node.relPath)}" title="${escapeHtml(node.relPath)}">
             <span class="tree-file-title">${escapeHtml(node.title)}</span>${htmlTag}
           </a>
         </li>`
@@ -334,6 +334,31 @@ export function renderFrontmatterTags(frontmatter: Record<string, unknown>): str
   return `<div class="frontmatter-tags">${tags.slice(0, 8).map((t) => `<span class="fm-tag">${escapeHtml(t)}</span>`).join("")}</div>`
 }
 
+function renderPagerHtml(projectDir: string, neighbors: { prev?: FileNode; next?: FileNode }): string {
+  const { prev, next } = neighbors
+  if (!prev && !next) return ""
+  return `<nav class="pager" aria-label="相邻文档">
+    ${
+      prev
+        ? `<a class="pager-link prev" href="${escapeHtml(projectPageUrl(projectDir, prev.relPath))}"><span class="pager-label">上一篇</span><span class="pager-title">${escapeHtml(prev.title)}</span></a>`
+        : "<span></span>"
+    }
+    ${
+      next
+        ? `<a class="pager-link next" href="${escapeHtml(projectPageUrl(projectDir, next.relPath))}"><span class="pager-label">下一篇</span><span class="pager-title">${escapeHtml(next.title)}</span></a>`
+        : ""
+    }
+  </nav>`
+}
+
+export function renderMarkdownNavigation(projectDir: string, relPath: string, neighbors: { prev?: FileNode; next?: FileNode }) {
+  return {
+    rawUrl: rawFileUrl(projectDir, relPath),
+    breadcrumbsHtml: renderBreadcrumbs(projectDir, relPath, false),
+    pagerHtml: renderPagerHtml(projectDir, neighbors),
+  }
+}
+
 export function renderMarkdownPage(params: {
   siteTitle: string
   projects: ProjectSummary[]
@@ -349,21 +374,7 @@ export function renderMarkdownPage(params: {
   const frontmatterHtml = renderFrontmatterTags(params.doc.frontmatter)
   const docVersion = computeDocVersion(params.doc, tocHtml, frontmatterHtml)
   const sidebarHtml = renderSidebarTreeHtml(params.projectDir, params.tree, params.relPath)
-  const pagerHtml =
-    params.neighbors.prev || params.neighbors.next
-      ? `<nav class="pager" aria-label="相邻文档">
-          ${
-            params.neighbors.prev
-              ? `<a class="pager-link prev" href="${escapeHtml(projectPageUrl(params.projectDir, params.neighbors.prev.relPath))}"><span class="pager-label">上一篇</span><span class="pager-title">${escapeHtml(params.neighbors.prev.title)}</span></a>`
-              : "<span></span>"
-          }
-          ${
-            params.neighbors.next
-              ? `<a class="pager-link next" href="${escapeHtml(projectPageUrl(params.projectDir, params.neighbors.next.relPath))}"><span class="pager-label">下一篇</span><span class="pager-title">${escapeHtml(params.neighbors.next.title)}</span></a>`
-              : ""
-          }
-        </nav>`
-      : ""
+  const pagerHtml = renderPagerHtml(params.projectDir, params.neighbors)
 
   const bodyHtml = `${renderDocTopbar({
     siteTitle: params.siteTitle,

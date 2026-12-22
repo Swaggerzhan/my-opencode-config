@@ -35,6 +35,99 @@ function findChromiumExecutable(): string | null {
 
 const CHROME_PATH = findChromiumExecutable()
 
+test("Markdown navigation keeps the reader mounted and follows live edits to the new file", { skip: !CHROME_PATH }, async () => {
+  const project = await fs.mkdtemp(path.join(os.tmpdir(), "moc-nav-"))
+  const docs = path.join(project, "docs")
+  const file = "第二篇 100%.mdx"
+  const rel = `guide/${file}`
+  const initial = `---\ntags: [nav-tag]\n---\n# Target\n\n[Relative](./next.md)\n\n${"Paragraph\n\n".repeat(40)}## Needle\n`
+  await fs.mkdir(path.join(docs, "guide"), { recursive: true })
+  await fs.writeFile(path.join(docs, "README.md"), "# Entry\n")
+  await fs.writeFile(path.join(docs, rel), initial)
+  await fs.writeFile(path.join(docs, "last.md"), "# Last\n")
+  const server = new DocsHttpServer({
+    executor: new InlineRenderExecutor(),
+    indexDebounceMs: 20,
+    watcherOptions: { fileDebounceMs: 40, treeDebounceMs: 40, graceMs: 60 },
+  })
+  const browser = await chromium.launch({ executablePath: CHROME_PATH! })
+  try {
+    const bound = await server.start(1, parseDocsConfig({ enabled: true, port: 0, include: [project] }))
+    const base = `http://${bound.host}:${bound.port}/p${project}/docs/`
+    const target = `${base}guide/${encodeURIComponent(file)}`
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    const errors: string[] = []
+    page.on("pageerror", (err) => errors.push(err.message))
+    await page.goto(base, { waitUntil: "networkidle" })
+    await page.evaluate(() => { document.getElementById("docs-sidebar")!.dataset.mounted = "yes" })
+    await page.fill("#sidebar-filter", "md")
+    await page.click(`.tree-file-link[title="${rel}"]`)
+    await page.waitForURL(target)
+    assert.equal(await page.title(), "Target · Docs Center")
+    assert.equal(await page.inputValue("#sidebar-filter"), "md")
+    assert.equal(await page.getAttribute(".tree-file-link.active", "title"), rel)
+    assert.equal(await page.textContent(".crumb-current"), file)
+    assert.equal(await page.textContent(".fm-tag"), "nav-tag")
+    assert.equal(await page.textContent(".pager-link.next .pager-title"), "Last")
+    assert.equal(await page.getAttribute(".doc-actions a", "href"), `/raw${project}/docs/guide/${encodeURIComponent(file)}`)
+    assert.equal(await page.locator('#doc-article-body a[href="./next.md"]').evaluate((a) => (a as HTMLAnchorElement).href), `${base}guide/next.md`)
+    assert.match(await page.innerText("#doc-toc-list"), /Needle/)
+
+    await page.goBack()
+    await page.waitForSelector('.tree-file-link.active[title="README.md"]')
+    assert.equal(page.url(), base)
+    await page.goForward()
+    await page.waitForSelector(`.tree-file-link.active[title="${rel}"]`)
+    await page.click(".pager-link.next")
+    await page.waitForURL(`${base}last.md`)
+    await page.keyboard.press("Control+k")
+    await page.fill("#search-modal-input", "Needle")
+    await page.waitForSelector(".search-hit")
+    await page.keyboard.press("Enter")
+    await page.waitForURL(`${target}#needle`)
+    assert.ok(await page.evaluate(() => window.scrollY > 0))
+    assert.equal(await page.locator("#search-backdrop.open").count(), 0)
+
+    // An old file's update must not overwrite the current one or unpause live sync.
+    await page.click('[data-action="toggle-sync"]')
+    await fs.writeFile(path.join(docs, rel), "# Pending\n")
+    await page.waitForSelector("#banner-pending")
+    await page.click('.tree-file-link[title="last.md"]')
+    await page.waitForURL(`${base}last.md`)
+    assert.equal(await page.locator("#banner-pending").count(), 0)
+    assert.equal(await page.textContent(".sync-label"), "已暂停")
+    await page.click('[data-action="toggle-sync"]')
+    await fs.writeFile(path.join(docs, rel), "# OldFileEdited\n")
+    await page.waitForSelector(`.tree-file-link[title="${rel}"]:has-text("OldFileEdited")`)
+    assert.equal(await page.title(), "Last · Docs Center")
+    await fs.writeFile(path.join(docs, "last.md"), "# ActiveFileEdited\n")
+    await page.waitForSelector("#doc-article-body:has-text('ActiveFileEdited')")
+    assert.equal(await page.getAttribute(".tree-file-link.active", "title"), "last.md")
+
+    // Hold a navigation response until an edit to the target has already been broadcast.
+    await page.route(
+      (url) => url.pathname === "/_api/doc" && url.searchParams.has("navigation"),
+      async (route) => {
+        const response = await route.fetch()
+        await fs.writeFile(path.join(docs, rel), "# EditedDuringSwitch\n")
+        await page.waitForSelector(`.tree-file-link[title="${rel}"]:has-text("EditedDuringSwitch")`)
+        await route.fulfill({ response })
+      },
+      { times: 1 },
+    )
+    await page.click(`.tree-file-link[title="${rel}"]`)
+    await page.waitForSelector("#doc-article-body:has-text('EditedDuringSwitch')")
+    assert.equal(page.url(), target)
+    assert.equal(await page.getAttribute("#docs-sidebar", "data-mounted"), "yes")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+    await server.shutdown()
+    await fs.rm(project, { recursive: true, force: true })
+  }
+})
+
 test("Frontend UI in real Chromium: layout geometry, line spacing, KaTeX, Mermaid, search, theme, and live SSE", { skip: !CHROME_PATH }, async () => {
   const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), "moc-fe-"))
   const liveProj = path.join(tmpBase, "live-proj")
